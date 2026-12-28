@@ -503,6 +503,7 @@ class SpotifyKeeper:
             if self.info:
                 self.start(hidden=False)        # first start visible so you can sign in
             return True
+        self._note_signed_in()
         if not self.running():
             now = time.time()
             self.restarts = [t for t in self.restarts if now - t < 600]
@@ -510,6 +511,19 @@ class SpotifyKeeper:
                 self.restarts.append(now)
                 self.start(hidden=True)
         return True
+
+    def _note_signed_in(self):
+        """Spotify's window title says 'Spotify Premium' / 'Spotify Free' (or the song) once you are signed in."""
+        flag = os.path.join(CONF_DIR, 'spotify-signed-in')
+        if os.path.exists(flag):
+            return
+        for w in self.screen.get_windows() or []:
+            if 'spotify' in (w.get_class_group_name() or '').lower() and (w.get_name() or 'Spotify').strip() != 'Spotify':
+                try:
+                    open(flag, 'w').write('1')
+                except Exception:
+                    pass
+                return
 
     def start(self, hidden=True):
         try:
