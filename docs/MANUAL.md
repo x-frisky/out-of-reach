@@ -33,6 +33,8 @@ That's it. The installer:
 
 From a terminal instead: `bash install-linux.sh` and optionally `sudo bash login-screen-linux.sh`.
 
+![Login screen](screenshots/login.png)
+
 ## 2. Restore (one click)
 
 Open **Out of Reach Setup** from the app menu (or the folder) and click **Restore everything**.
@@ -56,6 +58,9 @@ From a terminal: `bash ~/.local/share/outofreach/restore-linux.sh` and
   Focus moon (when Do Not Disturb is on), Spotlight, Control Center, clock (click for the calendar).
 
 ### The notch (Dynamic Island)
+
+![Notch](screenshots/notch.png)
+
 - Hover from any direction to peek; click (or `Super+N`) to open.
 - Tabs: **Now Playing** (Spotify card, seek bar, shuffle/repeat, volume) · **Shelf** (drag files onto
   the notch, drag them out into any app) · **Timer** and **Focus 25/5** · **Reminders** · **Quick Notes**
@@ -74,6 +79,9 @@ Type naturally: `call mom at 18:30`, `stretch in 20m`, `tea in 1h`, `pay rent to
 `Super+R` opens the reminder box. A reminder that is less than 15 minutes away counts down in the notch.
 
 ### Control Center (`Super+C` or the toggle icon)
+
+![Control Center](screenshots/control-center.png)
+
 Click a module's **name** to open its page; click the **circle** to switch it on or off.
 - Wi-Fi: networks, join (asks for the password of new networks), Disconnect, settings
 - Bluetooth: devices, connect/disconnect, Scan for Devices (pairs new ones)
@@ -92,6 +100,9 @@ Move Left/Right, Quit and Dock Preferences. Drop files on an app to open them wi
 It hides when a window touches it — push the pointer to the bottom edge to bring it back.
 
 ### Spotlight, Launchpad, Mission Control
+
+![Spotlight](screenshots/spotlight.png)
+
 - **Spotlight** `Super+Space`: apps, files in your home folder, calculator (`Enter` copies the result),
   actions (Lock, Log Out…), web search.
 - **Launchpad**: tap `Super` on its own (or `Super+A`, the grid icon in the dock, the bottom-left corner).

@@ -5,7 +5,15 @@ wrapped around a Dynamic Island notch, a magnifying dock, Spotlight, Launchpad, 
 Mission Control, a Mac-style login/lock screen and a 4K "Out of Reach" wallpaper.
 Everything lives in your home folder; nothing needs `sudo` except the optional login screen.
 
-![Out of Reach desktop](docs/screenshot.png)
+![Out of Reach desktop](docs/screenshots/desktop.png)
+
+| Dynamic Island | Notch settings |
+|---|---|
+| ![Notch](docs/screenshots/notch.png) | ![Notch settings](docs/screenshots/notch-settings.png) |
+| **Control Center** | **Spotlight** |
+| ![Control Center](docs/screenshots/control-center.png) | ![Spotlight](docs/screenshots/spotlight.png) |
+| **Launchpad** | **Mac login & lock screen** |
+| ![Launchpad](docs/screenshots/launchpad.png) | ![Login screen](docs/screenshots/login.png) |
 
 ## Install — one click
 
