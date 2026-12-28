@@ -1,6 +1,6 @@
 """Spotify desktop widget: blurred album-art glass card, big cover, live progress, controls.
 Works with the Spotify app or the Spotify web player in a browser (any MPRIS player as fallback)."""
-import math, time
+import math, os, time
 from oor_common import *
 
 GREEN = (0.11, 0.84, 0.38)
@@ -73,13 +73,13 @@ class SpotifyWidget(Gtk.Window):
     def _btn(self, cr, kind, cx, cy, r, cb, big=False, on=None):
         hov = math.hypot(self.mouse[0] - cx, self.mouse[1] - cy) < r * 1.5
         if big:
-            cr.set_source_rgba(1, 1, 1, 1 if not hov else 0.92)
+            cr.set_source_rgba(*RED, 1 if not hov else 0.85)
             cr.arc(cx, cy, r * 1.5, 0, 2 * math.pi); cr.fill()
-            glyph(cr, kind, cx + (1.5 if kind == 'play' else 0), cy, r * 0.95, (0, 0, 0), 1)
+            glyph(cr, kind, cx + (1.5 if kind == 'play' else 0), cy, r * 0.95, (1, 1, 1), 1)
         else:
             if hov:
                 cr.set_source_rgba(1, 1, 1, 0.14); cr.arc(cx, cy, r * 1.4, 0, 2 * math.pi); cr.fill()
-            col = GREEN if on else (1, 1, 1)
+            col = RED_HI if on else (1, 1, 1)
             glyph(cr, kind, cx, cy, r, col, 1 if on is None or on else 0.6)
         self.hot.append((cx - r * 1.5, cy - r * 1.5, r * 3, r * 3, cb))
 
@@ -90,60 +90,49 @@ class SpotifyWidget(Gtk.Window):
         W, H = self.BW, self.BH
         m = self.shell.media
         sp = m.active
-        # background: blurred cover (or deep green/red gradient) under glass
-        cr.save()
-        rrect(cr, 0.5, 0.5, W - 1, H - 1, 24)
-        cr.clip()
-        if sp and m.art is not None:
-            if self._bg_for is not m.art:
-                self._bg_for, self._bg = m.art, blurred(m.art, W, H)
-            if self._bg:
-                Gdk.cairo_set_source_pixbuf(cr, self._bg, 0, 0)
-                cr.paint()
-        else:
-            g = cairo.LinearGradient(0, 0, W, H)
-            g.add_color_stop_rgb(0, 0.05, 0.20, 0.11)
-            g.add_color_stop_rgb(1, 0.10, 0.02, 0.04)
-            cr.set_source(g)
-            cr.paint()
-        g = cairo.LinearGradient(0, 0, 0, H)
-        g.add_color_stop_rgba(0, 0, 0, 0, 0.25)
-        g.add_color_stop_rgba(1, 0, 0, 0, 0.62)
-        cr.set_source(g)
-        cr.paint()
-        cr.restore()
-        rrect(cr, 0.5, 0.5, W - 1, H - 1, 24)
-        cr.set_source_rgba(1, 1, 1, 0.28); cr.set_line_width(1.2); cr.stroke()
+        # same Liquid Glass card as the clock / calendar / system widgets
+        liquid_glass(cr, 0.5, 0.5, W - 1, H - 1, 22)
         # header
-        glyph(cr, 'spotify', W - 26, 24, 9, GREEN, 1)
+        glyph(cr, 'spotify', W - 26, 24, 8, (1, 1, 1), 0.85)
         if not sp:
-            glyph(cr, 'spotify', 62, H / 2, 34, GREEN, 1)
-            text(cr, 'Spotify', 112, 38, 20, (1, 1, 1), 'Bold')
-            text(cr, 'Nothing playing right now', 112, 68, 10, (1, 1, 1), 'Regular', 0.7)
+            art_square(cr, None, 22, (H - 120) / 2, 120, 14)
+            text(cr, 'SPOTIFY', 160, 30, 7.5, (1, 1, 1), 'Bold', 0.8, spacing=2)
+            text(cr, 'Ready when you are', 160, 44, 14, (1, 1, 1), 'Bold')
+            text(cr, 'Pick something to play', 160, 68, 10, (1, 1, 1), 'Regular', 0.7)
             app = app_info('spotify.desktop') or app_info('com.spotify.Client.desktop') or app_info('spotify_spotify.desktop')
-            bx, by, bw, bh = 112, 98, 150, 34
+            bx, by, bw, bh = 160, 100, 150, 34
             hov = bx <= self.mouse[0] <= bx + bw and by <= self.mouse[1] <= by + bh
-            rrect(cr, bx, by, bw, bh, 17); cr.set_source_rgba(*GREEN, 1 if not hov else 0.85); cr.fill()
-            text(cr, 'Open Spotify' if app else 'Open Web Player', bx + bw / 2, by + 8, 10.5, (0, 0, 0), 'Bold', 1, 'center')
+            rrect(cr, bx, by, bw, bh, 17); cr.set_source_rgba(*RED, 1 if not hov else 0.85); cr.fill()
+            text(cr, 'Open Spotify' if app else 'Open Web Player', bx + bw / 2, by + 8, 10.5, (1, 1, 1), 'Bold', 1, 'center')
 
             def go():
-                if app:
+                k = getattr(self.shell, 'spotify', None)
+                if k and k.info:
+                    k.show()
+                elif app:
                     app.launch([], Gdk.Display.get_default().get_app_launch_context())
                 else:
                     spawn(['xdg-open', 'https://open.spotify.com'])
             self.hot.append((bx, by, bw, bh, go))
             return
+        if m.is_spotify:
+            flag = os.path.join(CONF_DIR, 'spotify-signed-in')
+            if not os.path.exists(flag):
+                try:
+                    open(flag, 'w').write('1')     # from now on background starts stay hidden
+                except Exception:
+                    pass
         # cover with shadow
         A = 120
         ax, ay = 22, (H - A) / 2
         for i, al in ((8, 0.10), (4, 0.15)):
             rrect(cr, ax - i / 2, ay + i / 2, A + i, A + i, 16); cr.set_source_rgba(0, 0, 0, al); cr.fill()
         art_square(cr, m.art, ax, ay, A, 14)
-        self.hot.append((ax, ay, A, A, m.raise_player))
+        self.hot.append((ax, ay, A, A, lambda: self.shell.spotify.show() if getattr(self.shell, 'spotify', None) else m.raise_player()))
         tx = ax + A + 18
         tw = W - tx - 22
         badge = 'SPOTIFY' if m.is_spotify else (m.player.split('.')[-1].upper() if m.player else '')
-        text(cr, badge, tx, 16, 7.5, GREEN if m.is_spotify else (1, 1, 1), 'Bold', 0.9, spacing=2)
+        text(cr, badge, tx, 16, 7.5, (1, 1, 1), 'Bold', 0.75, spacing=2)
         text(cr, m.title, tx, 30, 13.5, (1, 1, 1), 'Bold', 1, width=tw - 10)
         text(cr, m.artist or m.album, tx, 52, 10, (1, 1, 1), 'Regular', 0.75, width=tw - 40)
         # live bars
@@ -151,13 +140,13 @@ class SpotifyWidget(Gtk.Window):
             for i in range(4):
                 amp = 0.3 + 0.7 * abs(math.sin(self.wave * (0.8 + i * 0.4) + i))
                 bh = 4 + 10 * amp
-                rrect(cr, W - 40 + i * 5, 62 - bh, 3, bh, 1.5); cr.set_source_rgba(*GREEN, 1); cr.fill()
+                rrect(cr, W - 40 + i * 5, 62 - bh, 3, bh, 1.5); cr.set_source_rgba(*RED_HI, 1); cr.fill()
         # progress
         pos, ln = m.live_position(), m.length
         frac = pos / ln if ln else 0
         py = 82
         rrect(cr, tx, py, tw, 4, 2); cr.set_source_rgba(1, 1, 1, 0.22); cr.fill()
-        rrect(cr, tx, py, max(4, tw * frac), 4, 2); cr.set_source_rgba(1, 1, 1, 0.95); cr.fill()
+        rrect(cr, tx, py, max(4, tw * frac), 4, 2); cr.set_source_rgba(*RED, 1); cr.fill()
         if ln:
             cr.set_source_rgba(1, 1, 1, 1); cr.arc(tx + tw * frac, py + 2, 5, 0, 2 * math.pi); cr.fill()
         self.hot.append((tx, py - 8, tw, 20, lambda: None))     # placeholder, replaced in _press for seeking

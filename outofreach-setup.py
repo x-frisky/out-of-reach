@@ -87,6 +87,15 @@ class Setup(Gtk.Window):
         self.login = Gtk.CheckButton(label='Also make the login & lock screen look like a Mac (asks for your password)')
         self.login.set_active(True)
         box.pack_start(self.login, False, False, 0)
+        self.spot = Gtk.CheckButton(label='Install Spotify and keep it running in the background (Flathub, sign in once)')
+        have_spotify = any(os.path.exists(p) for p in ('/var/lib/flatpak/exports/share/applications/com.spotify.Client.desktop',
+                                                        os.path.join(HOME, '.local/share/flatpak/exports/share/applications/com.spotify.Client.desktop'),
+                                                        '/usr/share/applications/spotify.desktop'))
+        self.spot.set_active(not have_spotify and os.path.exists('/usr/bin/flatpak'))
+        self.spot.set_sensitive(not have_spotify and os.path.exists('/usr/bin/flatpak'))
+        if have_spotify:
+            self.spot.set_label('Spotify is installed — it will stay running in the background')
+        box.pack_start(self.spot, False, False, 0)
         row = Gtk.Box(spacing=12, homogeneous=True)
         self.bi = Gtk.Button(label='Install everything')
         self.bi.get_style_context().add_class('big'); self.bi.get_style_context().add_class('install')
@@ -151,6 +160,9 @@ class Setup(Gtk.Window):
             elif miss:
                 self.append(f'Please install these with your package manager first: {" ".join(miss)}\n')
             steps.append(('Installing the makeover…', ['bash', inst]))
+            if self.spot.get_active() and self.spot.get_sensitive():
+                steps.append(('Installing Spotify from Flathub (large download, may take a while)…',
+                              ['flatpak', 'install', '-y', '--noninteractive', 'flathub', 'com.spotify.Client']))
             if self.login.get_active():
                 ls = find('login-screen-linux.sh')
                 if ls:

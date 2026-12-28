@@ -462,3 +462,76 @@ class BatterySaver:
                 self._saved_brightness = None
             self.shell.event('lowpower-off')
         return True
+
+
+# ------------------------------------------------------------------ keep Spotify running (hidden)
+class SpotifyKeeper:
+    """Starts Spotify hidden at login and brings it back (hidden) if it quits, so the widget and the
+    notch always have it. Spotify keeps you signed in by itself: you log in once, the first time."""
+
+    def __init__(self, shell):
+        self.shell = shell
+        self.info = self._find()
+        self.hide_until = 0
+        self.restarts = []
+        self.screen = Wnck.Screen.get_default()
+        self.screen.connect('window-opened', self._opened)
+        GLib.timeout_add_seconds(6, self._ensure)
+        GLib.timeout_add_seconds(20, self._watch)
+
+    @staticmethod
+    def _find():
+        for did in ('com.spotify.Client.desktop', 'spotify.desktop', 'spotify_spotify.desktop'):
+            info = app_info(did)
+            if info:
+                return info
+        return None
+
+    def running(self):
+        return bool(run(['pgrep', '-f', '-i', '[s]potify'])) or any('spotify' in n.lower() for n in self.shell.media.players())
+
+    def _ensure(self):
+        if not self.info:
+            return False
+        if not self.running():
+            self.start(hidden=True)
+        return False
+
+    def _watch(self):
+        if not self.info:
+            self.info = self._find()            # picks Spotify up as soon as it is installed
+            if self.info:
+                self.start(hidden=False)        # first start visible so you can sign in
+            return True
+        if not self.running():
+            now = time.time()
+            self.restarts = [t for t in self.restarts if now - t < 600]
+            if len(self.restarts) < 3:          # don't fight you if you really want it closed
+                self.restarts.append(now)
+                self.start(hidden=True)
+        return True
+
+    def start(self, hidden=True):
+        try:
+            if hidden:
+                self.hide_until = time.time() + 40
+            self.info.launch([], Gdk.Display.get_default().get_app_launch_context())
+        except Exception:
+            pass
+
+    def show(self):
+        self.hide_until = 0
+        if self.running():
+            self.shell.media.raise_player()
+            for w in self.screen.get_windows() or []:
+                if 'spotify' in (w.get_class_group_name() or '').lower():
+                    w.activate(GdkX11.x11_get_server_time(Gdk.get_default_root_window()))
+        else:
+            self.start(hidden=False)
+
+    def _opened(self, screen, w):
+        if time.time() < self.hide_until and 'spotify' in ((w.get_class_group_name() or '') + (w.get_name() or '')).lower():
+            # first window of a background start: tuck it away (the first-ever start stays visible so you can sign in)
+            if os.path.exists(os.path.join(CONF_DIR, 'spotify-signed-in')):
+                GLib.timeout_add(1200, lambda: (w.minimize(), False)[1])
+            self.hide_until = 0

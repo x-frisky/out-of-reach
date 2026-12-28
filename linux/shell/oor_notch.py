@@ -816,23 +816,29 @@ class Island(Gtk.Window):
         getattr(self, 'tab_' + self.tab)(cr, x, 44, w, h - 44, a, tint)
 
     def _spotify_card(self, cr, x, y, w, a):
-        """Shown on the media tab when nothing plays: one tap to start Spotify (app or web player)."""
-        app = app_info('spotify.desktop') or app_info('com.spotify.Client.desktop') or app_info('spotify_spotify.desktop')
-        green = (0.11, 0.84, 0.38)
-        bx, by, bw, bh = x + w - 250, y + 74, 226, 40
-        rrect(cr, bx, by, bw, bh, 20); cr.set_source_rgba(*green, 0.95 * a); cr.fill()
-        glyph(cr, 'spotify', bx + 22, by + bh / 2, 10, (0, 0, 0), a)
-        text(cr, 'Open Spotify' if app else 'Play on Spotify Web', bx + 40, by + 11, 10.5, (0, 0, 0), 'Bold', a)
+        """Media tab when nothing plays: a themed Spotify card that opens (or wakes) the Spotify app."""
+        app = app_info('com.spotify.Client.desktop') or app_info('spotify.desktop') or app_info('spotify_spotify.desktop')
+        cx, cy, cw, ch = x + w - 262, y + 52, 240, 64
+        rrect(cr, cx, cy, cw, ch, 18); cr.set_source_rgba(1, 1, 1, 0.07 * a); cr.fill()
+        rrect(cr, cx + 0.5, cy + 0.5, cw - 1, ch - 1, 18); cr.set_source_rgba(1, 1, 1, 0.14 * a); cr.set_line_width(1); cr.stroke()
+        art_square(cr, None, cx + 10, cy + 10, 44, 10)
+        glyph(cr, 'spotify', cx + cw - 18, cy + 16, 6, (1, 1, 1), 0.8 * a)
+        text(cr, 'SPOTIFY', cx + 64, cy + 11, 7, (1, 1, 1), 'Bold', 0.7 * a, spacing=2)
+        text(cr, 'Ready to play' if app else 'Spotify Web', cx + 64, cy + 24, 11, TXT, 'Bold', a)
+        bx, by, bw, bh = cx + cw - 92, cy + 34, 80, 22
+        hov = bx <= self._hover_xy[0] <= bx + bw and by <= self._hover_xy[1] <= by + bh
+        rrect(cr, bx, by, bw, bh, 11); cr.set_source_rgba(*RED, (0.85 if hov else 1) * a); cr.fill()
+        text(cr, 'Open', bx + bw / 2, by + 4, 9, (1, 1, 1), 'Bold', a, 'center')
 
         def go(*_):
-            if app:
+            k = getattr(self.shell, 'spotify', None)
+            if k and k.info:
+                k.show()
+            elif app:
                 app.launch([], Gdk.Display.get_default().get_app_launch_context())
             else:
                 spawn(['xdg-open', 'https://open.spotify.com'])
-        self.hot.append((bx, by, bw, bh, go))
-        if not app:
-            text(cr, 'Get the Spotify app', bx + bw / 2, by + bh + 6, 8.5, MUTED, 'Regular', a, 'center')
-            self.hot.append((bx, by + bh + 2, bw, 18, lambda *_: spawn(['mintinstall']) if shutil.which('mintinstall') else spawn(['xdg-open', 'https://www.spotify.com/download/linux/'])))
+        self.hot.append((cx, cy, cw, ch, go))
 
     def tab_media(self, cr, x, y, w, h, a, tint):
         m = self.shell.media
@@ -861,13 +867,13 @@ class Island(Gtk.Window):
         self._progress(cr, x + 152, y + 74, w - 180, a, tint)
         self._controls(cr, x + 152 + (w - 180) / 2, y + 116, 46, 10, a)
         if m.is_spotify:
-            glyph(cr, 'spotify', x + 152 + 8, y + 116, 8, (0.11, 0.84, 0.38), a)
+            glyph(cr, 'spotify', x + 152 + 8, y + 116, 8, (1, 1, 1), 0.85 * a)
             self.hot.append((x + 150, y + 106, 20, 20, lambda *_: m.raise_player()))
         for gx, kind, on, cb in ((x + 152 + 34, 'shuffle', bool(getattr(m, 'shuffle', False)), m.toggle_shuffle),
                                  (x + 152 + 58, 'repeat', (getattr(m, 'loop', 'None') or 'None') != 'None', m.cycle_loop)):
             if getattr(m, kind if kind == 'shuffle' else 'loop', None) is None:
                 continue
-            glyph(cr, kind, gx, y + 116, 7, (0.11, 0.84, 0.38) if on else MUTED, a)
+            glyph(cr, kind, gx, y + 116, 7, RED_HI if on else MUTED, a)
             self.hot.append((gx - 10, y + 106, 20, 20, lambda *_, c=cb: c()))
         # volume mini slider
         v = self.shell.volume

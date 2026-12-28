@@ -173,6 +173,7 @@ class Shell(Gtk.Application):
         self.mission = SM.MissionControl(self)
         self.snap = None   # xfwm4 tile_on_move gives live edge snapping
         self.saver = SM.BatterySaver(self)
+        self.spotify = SM.SpotifyKeeper(self) if self.conf.get('spotify', {}).get('keep_running', True) else None
         self.spot = Spotlight(self)
         self.lp = Launchpad(self)
         self.cc = ControlCenter(self)

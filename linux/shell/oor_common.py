@@ -39,6 +39,7 @@ DEFAULTS = {
     },
     'notch': {'enabled': True, 'weather': True, 'weather_city': ''},
     'widgets': {'enabled': ['clock', 'calendar', 'system', 'spotify']},
+    'spotify': {'keep_running': True},
     'menubar': {'enabled': True, 'hide_linux_panel': True, 'tray_hidden': ['nm-applet', 'nm_applet', 'blueman']},
     'hot_corners': {'bottom-left': 'launchpad', 'bottom-right': 'desktop', 'top-left': '', 'top-right': ''},
 }

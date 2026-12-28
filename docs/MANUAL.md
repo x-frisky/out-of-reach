@@ -5,7 +5,8 @@
 1. Download the repository (green **Code → Download ZIP** on GitHub, or the release zip) and extract it.
 2. Double-click **Out of Reach Setup** (`Out of Reach Setup.desktop`). If your file manager asks, choose
    **Trust and launch**.
-3. Leave *"Also make the login & lock screen look like a Mac"* ticked if you want that, then click
+3. Leave *"Also make the login & lock screen look like a Mac"* ticked if you want that, and
+   *"Install Spotify"* if you want the Spotify widget to always have Spotify running. Then click
    **Install everything**.
 4. If the computer is missing anything (for example `gir1.2-wnck-3.0` or `python3-pil`), Setup installs
    it first — your system asks for your password once in its own window.
@@ -77,6 +78,11 @@ It hides when a window touches it — push the pointer to the bottom edge to bri
 - **Launchpad**: tap `Super` on its own (or `Super+A`, the grid icon in the dock, the bottom-left corner).
 - **Mission Control** `F3` or `Super+Up`: every window on this workspace with live thumbnails.
 
+### Spotify
+With Spotify installed (Setup can install it from Flathub), the shell starts it hidden at every login
+and quietly restarts it if it quits, so the desktop widget and the notch always have it. Sign in the
+first time it opens; Spotify remembers you after that. Turn this off with `"spotify": {"keep_running": false}`.
+
 ### Desktop widgets
 Clock, calendar, system rings (CPU, RAM, disk, battery) and the **Spotify widget** (blurred album art,
 big cover, seek bar, shuffle / previous / play / next / repeat; "Open Spotify" or the web player when
@@ -117,6 +123,7 @@ Everything sizes itself from your main screen (`"scale": "auto"`): 1366×768 is 
 | `menubar.tray_hidden` | tray apps to hide (Control Center already covers Wi-Fi/Bluetooth) |
 | `notch.weather`, `notch.weather_city` | weather in the notch (wttr.in) |
 | `widgets.enabled` | any of `clock`, `calendar`, `system`, `spotify` |
+| `spotify.keep_running` | keep Spotify running hidden in the background (`true`/`false`) |
 | `hot_corners` | `launchpad`, `desktop`, `mission`, `spotlight`, `control`, `lock` or `""` |
 
 ## 6. Troubleshooting
