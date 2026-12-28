@@ -15,6 +15,7 @@ from oor_common import *
 
 SHELF_FILE = os.path.join(CONF_DIR, 'shelf.json')
 EAR = 0          # size of the inverted top corners
+GLOW = 12        # soft red halo around the notch
 
 
 class Island(Gtk.Window):
@@ -35,8 +36,8 @@ class Island(Gtk.Window):
         self.set_keep_above(True)
         self.stick()
         make_rgba(self)
-        self.WW = int((self.MAXW + 2 * EAR + 4) * self.s)
-        self.WH = int((self.MAXH + 4) * self.s)
+        self.WW = int((self.MAXW + 2 * EAR + 4 + 2 * GLOW) * self.s)
+        self.WH = int((self.MAXH + 4 + GLOW) * self.s)
         self.set_default_size(self.WW, self.WH)
         self.set_size_request(self.WW, self.WH)
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
@@ -167,8 +168,72 @@ class Island(Gtk.Window):
             except Exception:
                 pass
             GLib.idle_add(self._privacy_set, apps, cam)
+            GLib.idle_add(self._tasks_set, self._scan_downloads(), self._scan_installs())
         threading.Thread(target=work, daemon=True).start()
         return True
+
+    # ------------------------------------------------------------ live activities: downloads + installs
+    def _scan_downloads(self):
+        d = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
+        best = None
+        try:
+            now = time.time()
+            for e in os.scandir(d):
+                if e.name.endswith(('.crdownload', '.part', '.download', '.partial')):
+                    st = e.stat()
+                    if now - st.st_mtime < 15 and (best is None or st.st_size > best[1]):
+                        name = e.name
+                        for suf in ('.crdownload', '.part', '.download', '.partial'):
+                            name = name[:-len(suf)] if name.endswith(suf) else name
+                        if name.startswith('Unconfirmed') or not name:
+                            name = 'file'
+                        best = (name, st.st_size)
+        except Exception:
+            pass
+        return best
+
+    def _scan_installs(self):
+        try:
+            for pid in os.listdir('/proc'):
+                if not pid.isdigit():
+                    continue
+                try:
+                    cmd = open(f'/proc/{pid}/cmdline', 'rb').read().split(b'\0')
+                except Exception:
+                    continue
+                words = [c.decode('utf-8', 'replace') for c in cmd if c]
+                if len(words) < 2:
+                    continue
+                exe = os.path.basename(words[0])
+                if exe in ('flatpak', 'apt', 'apt-get', 'snap') and words[1] in ('install', 'update', 'upgrade', 'remove', 'dist-upgrade'):
+                    what = next((w for w in words[2:] if not w.startswith('-') and w not in ('flathub', 'y')), '')
+                    if what.count('.') >= 2:                 # flatpak ids: com.spotify.Client -> Spotify
+                        parts = what.split('.')
+                        what = (parts[1] if parts[-1].lower() in ('client', 'app', 'desktop', 'application') else parts[-1]).title()
+                    return (words[1], what or ('updates' if words[1] != 'install' else 'software'))
+                if exe == 'mintinstall' or (exe.startswith('python') and any('mintupdate' in w and 'install' in w for w in words)):
+                    return ('install', 'software')
+        except Exception:
+            pass
+        return None
+
+    def _tasks_set(self, dl, inst):
+        now = time.monotonic()
+        if dl:
+            prev = getattr(self, '_dl', None)
+            speed = 0
+            if prev and prev[0] == dl[0] and now > prev[2]:
+                speed = max(0, (dl[1] - prev[1]) / (now - prev[2]))
+                speed = 0.6 * speed + 0.4 * prev[3]
+            self._dl = (dl[0], dl[1], now, speed)
+        else:
+            if getattr(self, '_dl', None):
+                self._dl = None
+        self._inst = inst
+        self._retarget()
+        if self.mode == 'live':
+            self.queue_draw()
+        return False
 
     def _privacy_set(self, apps, cam):
         mic = bool(apps)
@@ -261,6 +326,8 @@ class Island(Gtk.Window):
     def set_nconf(self, key, value):
         self.shell.conf.setdefault('notch', {})[key] = value
         save_conf(self.shell.conf)
+        if key == 'glow':
+            self._apply_shape()
         if key == 'bounce':
             k, d = (300, 17) if value else (260, 26)
             for sp in (self.w, self.h, self.r):
@@ -275,7 +342,7 @@ class Island(Gtk.Window):
 
     def _box(self):
         w, h = self.w.v, self.h.v
-        x = (self.MAXW + 2 * EAR + 4 - w) / 2
+        x = (self.MAXW + 2 * EAR + 4 + 2 * GLOW - w) / 2
         return x, 0, w, h
 
     def _apply_shape(self):
@@ -284,10 +351,11 @@ class Island(Gtk.Window):
             return
         x, y, w, h = self._box()
         s = self.s
-        rect = cairo.RectangleInt(int((x - EAR) * s), 0, int((w + 2 * EAR) * s) + 2, int(h * s) + 2)
-        reg = cairo.Region(rect)
-        win.shape_combine_region(reg, 0, 0)
-        self.input_shape_combine_region(reg)
+        g = GLOW if self.nconf('glow', True) else 0
+        vis = cairo.Region(cairo.RectangleInt(int((x - EAR - g) * s), 0, int((w + 2 * EAR + 2 * g) * s) + 2, int((h + g) * s) + 2))
+        win.shape_combine_region(vis, 0, 0)
+        # the halo is only light: clicks/hover still use the notch itself
+        self.input_shape_combine_region(cairo.Region(cairo.RectangleInt(int((x - EAR) * s), 0, int((w + 2 * EAR) * s) + 2, int(h * s) + 2)))
 
     # ------------------------------------------------------------ state machine
     def _target(self):
@@ -307,6 +375,12 @@ class Island(Gtk.Window):
             return self._idle_target()
         if self.timer_end:
             return 'live', 290 if self.pomo else 270, 28, 10
+        if getattr(self, '_dl', None):
+            return 'live', 330, 30, 12
+        if getattr(self, '_inst', None):
+            return 'live', 300, 28, 11
+        if self.mic_on or self.cam_on:
+            return 'live', 250, 26, 11
         nr = self.shell.reminders.next() if getattr(self.shell, 'reminders', None) else None
         if nr and 0 < nr['when'] - time.time() <= 15 * 60:
             return 'live', 300, 28, 10
@@ -349,11 +423,29 @@ class Island(Gtk.Window):
         self.wave += dt * 7
         self._apply_shape()
         self.queue_draw()
-        continuous = (self.mode in ('live', 'peek', 'open') and self.shell.media.status == 'Playing') or \
+        continuous = (self.mode == 'live' and (getattr(self, '_dl', None) or getattr(self, '_inst', None))) or \
+            (self.mode in ('live', 'peek', 'open') and self.shell.media.status == 'Playing') or \
             (self.toast and self.toast.get('kind') == 'timerdone' and self.toast['until'] > now)
-        if moving or continuous:
+        if moving:
+            return True
+        slow = (self.mode == 'live' and (getattr(self, '_dl', None) or getattr(self, '_inst', None))
+                and self.shell.media.status != 'Playing')
+        if slow:
+            # spinners / progress sweeps: a plain repaint 8x a second, no spring/shape work
+            self._anim_src = None
+            if not getattr(self, '_slow_src', None):
+                self._slow_src = GLib.timeout_add(125, self._slow_tick)
+            return False
+        if continuous:
             return True
         self._anim_src = None
+        return False
+
+    def _slow_tick(self):
+        if self.mode == 'live' and (getattr(self, '_dl', None) or getattr(self, '_inst', None)) and not self._anim_src:
+            self.queue_draw()
+            return True
+        self._slow_src = None
         return False
 
     def _tick(self):
@@ -591,10 +683,29 @@ class Island(Gtk.Window):
         x, y, w, h = self._box()
         r = self.r.v
         tint = self.shell.media.tint if self.shell.media.active else RED
+        # red halo: soft when idle, bright when hovered / open
+        if self.nconf('glow', True):
+            strength = 1.0 if (self.hover or self.opened) else 0.62
+            for i in range(GLOW, 0, -1):
+                t = 1 - i / GLOW
+                rrect(cr, x - i, y - r - i, w + 2 * i, h + r + 2 * i, r + i)
+                cr.set_source_rgba(*RED_HI, 0.085 * strength * (0.25 + t * t))
+                cr.fill()
         # body
         rrect(cr, x, y - r, w, h + r, r)
         cr.set_source_rgba(0, 0, 0, 1)
         cr.fill()
+        if self.nconf('glow', True):
+            # glowing rim
+            rim = cairo.LinearGradient(0, 0, 0, h)
+            hot = self.hover or self.opened
+            rim.add_color_stop_rgba(0, *RED, 0.0)
+            rim.add_color_stop_rgba(0.55, *RED, 0.35 if not hot else 0.7)
+            rim.add_color_stop_rgba(1, *RED_HI, 0.75 if not hot else 1.0)
+            rrect(cr, x + 0.6, y - r, w - 1.2, h + r - 0.6, r)
+            cr.set_source(rim)
+            cr.set_line_width(1.4 if not hot else 1.8)
+            cr.stroke()
         # subtle inner glow on bigger states
         big = max(0, min(1, (h - 34) / 60))
         if big > 0:
@@ -655,8 +766,48 @@ class Island(Gtk.Window):
         cr.fill()
         self._privacy_dots(cr, x, w, h, a)
 
+    def _spinner(self, cr, cx, cy, r, a):
+        t = time.time() * 6
+        for i in range(8):
+            ang = i * math.pi / 4
+            al = ((i - t) % 8) / 8
+            cr.set_source_rgba(*RED_HI, a * (0.25 + 0.75 * al))
+            cr.set_line_width(1.6); cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.move_to(cx + math.cos(ang) * r * 0.45, cy + math.sin(ang) * r * 0.45)
+            cr.line_to(cx + math.cos(ang) * r, cy + math.sin(ang) * r)
+            cr.stroke()
+
     def draw_live(self, cr, x, y, w, h, a, tint):
         m = self.shell.media
+        if not self.timer_end:
+            dl = getattr(self, '_dl', None)
+            if dl:
+                name, size, _, speed = dl
+                glyph(cr, 'down', x + 20, h / 2, 7, RED_HI, a)
+                text(cr, name, x + 34, (h - 15) / 2, 9, TXT, 'Bold', a, width=w - 170)
+                mb = size / 1e6
+                sp = f'{speed / 1e6:.1f} MB/s' if speed > 1e5 else (f'{speed / 1e3:.0f} KB/s' if speed else '')
+                text(cr, f'{mb:.0f} MB  {sp}', x + w - 16, (h - 15) / 2, 9, RED_HI, 'Bold', a, 'right')
+                # indeterminate progress sweep along the bottom
+                ph = (time.time() * 0.5) % 1
+                rrect(cr, x + 16, h - 4, w - 32, 2, 1); cr.set_source_rgba(1, 1, 1, 0.12 * a); cr.fill()
+                rrect(cr, x + 16 + (w - 32) * ph * 0.7, h - 4, (w - 32) * 0.3, 2, 1); cr.set_source_rgba(*RED, a); cr.fill()
+                return
+            inst = getattr(self, '_inst', None)
+            if inst:
+                verb, what = inst
+                self._spinner(cr, x + 20, h / 2, 6.5, a)
+                label = {'install': 'Installing', 'update': 'Updating', 'upgrade': 'Upgrading', 'remove': 'Removing',
+                         'dist-upgrade': 'Upgrading'}.get(verb, 'Working')
+                text(cr, f'{label} {what}', x + 36, (h - 15) / 2, 9, TXT, 'Bold', a, width=w - 60)
+                return
+            if (self.mic_on or self.cam_on) and not (m.active and m.status == 'Playing'):
+                col = (0.19, 0.84, 0.35) if self.cam_on else (1.0, 0.62, 0.04)
+                cr.set_source_rgba(*col, a); cr.arc(x + 20, h / 2, 4, 0, 2 * math.pi); cr.fill()
+                what = 'Camera' if self.cam_on else 'Mic'
+                who = ', '.join(sorted(set(self.mic_apps)))[:24] if self.mic_apps else ''
+                text(cr, f'{what}{" · " + who if who else ""}', x + 32, (h - 15) / 2, 9, TXT, 'Bold', a, width=w - 50)
+                return
         nr = self.shell.reminders.next() if getattr(self.shell, 'reminders', None) else None
         if not self.timer_end and nr and 0 < nr['when'] - time.time() <= 15 * 60 and not (m.active and m.status == 'Playing'):
             glyph(cr, 'bell', x + 22, h / 2, 7, RED_HI, a)
@@ -1025,7 +1176,7 @@ class Island(Gtk.Window):
                        (lambda st=style: self.set_nconf('idle_style', st))) + 6
         text(cr, 'Behaviour', rows_x, y + 36, 9, TXT_DIM, 'Regular', a)
         px = rows_x + 92
-        for key, lab in (('hover_open', 'Open on hover'), ('live', 'Live activities'), ('bounce', 'Bounce'), ('weather', 'Weather')):
+        for key, lab in (('hover_open', 'Hover'), ('live', 'Live'), ('bounce', 'Bounce'), ('glow', 'Red glow'), ('weather', 'Weather')):
             on = self.nconf(key, True)
             px += pill(px, y + 32, lab, on, (lambda k=key, v=on: self.set_nconf(k, not v))) + 6
         text(cr, 'Tabs', rows_x, y + 66, 9, TXT_DIM, 'Regular', a)

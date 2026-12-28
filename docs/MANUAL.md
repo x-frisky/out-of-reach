@@ -52,7 +52,7 @@ From a terminal: `bash ~/.local/share/outofreach/restore-linux.sh` and
   microphone/camera is in use.
 - Scroll on the notch to change the volume.
 - **Customise it** in its own **Settings tab** (gear icon): idle look (*Camera*, *Time & battery*,
-  *Minimal*), open on hover, live activities, bouncy animation, weather, and which tabs are shown.
+  *Minimal*), open on hover, live activities, bouncy animation, red glow, weather, and which tabs are shown.
   Changes apply instantly. It moves with a springy Dynamic-Island bounce and glows red when
   something pops up.
 
@@ -127,7 +127,7 @@ Everything sizes itself from your main screen (`"scale": "auto"`): 1366×768 is 
 | `menubar.tray_hidden` | tray apps to hide (Control Center already covers Wi-Fi/Bluetooth) |
 | `notch.weather`, `notch.weather_city` | weather in the notch (wttr.in) |
 | `notch.idle_style` | `camera`, `info` (time & battery), `minimal` |
-| `notch.hover_open`, `notch.live`, `notch.bounce` | open on hover, live activities, bouncy animation |
+| `notch.hover_open`, `notch.live`, `notch.bounce`, `notch.glow` | open on hover, live activities, bouncy animation, red glow |
 | `notch.tabs` | which tabs show: `media`, `shelf`, `timer`, `remind`, `notes`, `clip` |
 | `widgets.enabled` | any of `clock`, `calendar`, `system`, `spotify` |
 | `spotify.keep_running` | keep Spotify running hidden in the background (`true`/`false`) |

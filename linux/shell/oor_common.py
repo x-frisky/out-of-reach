@@ -39,7 +39,7 @@ DEFAULTS = {
     },
     'notch': {'enabled': True, 'weather': True, 'weather_city': '',
               'idle_style': 'camera',        # camera | info | minimal
-              'hover_open': True, 'live': True, 'bounce': True,
+              'hover_open': True, 'live': True, 'bounce': True, 'glow': True,
               'tabs': ['media', 'shelf', 'timer', 'remind', 'notes', 'clip']},
     'widgets': {'enabled': ['clock', 'calendar', 'system', 'spotify']},
     'spotify': {'keep_running': True},
