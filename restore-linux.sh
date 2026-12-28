@@ -9,7 +9,7 @@ echo "Restoring your previous desktop…"
 pkill -f "oor[.]py" 2>/dev/null
 pkill -f "outofreach_[w]idgets[.]py" 2>/dev/null
 rm -f "$HOME/.config/autostart/outofreach-shell.desktop" "$HOME/.config/autostart/outofreach-widgets.desktop"
-for f in oor-spotlight oor-launchpad oor-control oor-shell outofreach-restore outofreach-widgets; do
+for f in oor-spotlight oor-launchpad oor-control oor-shell outofreach-restore outofreach-widgets outofreach-setup; do
   rm -f "$HOME/.local/share/applications/$f.desktop"
 done
 # undo software brightness / night shift
@@ -23,15 +23,15 @@ fi
 
 if [ -f "$BACKUP/xfce4-snapshot.tar.gz" ]; then
   echo "  restoring Xfce settings, panel and shortcuts"
-  xfce4-panel --quit 2>/dev/null
+  pgrep -x xfce4-panel >/dev/null && timeout 5 xfce4-panel --quit 2>/dev/null; pkill -x xfce4-panel 2>/dev/null
   pkill -x xfconfd 2>/dev/null; sleep 0.5
   rm -rf "$HOME/.config/xfce4/xfconf/xfce-perchannel-xml" "$HOME/.config/xfce4/panel"
   tar -C "$HOME/.config" -xzf "$BACKUP/xfce4-snapshot.tar.gz"
   sleep 0.3
-  (xfce4-panel >/dev/null 2>&1 &)
-  (xfsettingsd --replace >/dev/null 2>&1 &)
-  (xfwm4 --replace >/dev/null 2>&1 &)
-  (xfdesktop --reload >/dev/null 2>&1 || (xfdesktop >/dev/null 2>&1 &))
+  setsid -f xfce4-panel >/dev/null 2>&1
+  setsid -f xfsettingsd --replace >/dev/null 2>&1
+  setsid -f xfwm4 --replace >/dev/null 2>&1
+  xfdesktop --reload >/dev/null 2>&1 || setsid -f xfdesktop >/dev/null 2>&1
 fi
 
 if have gsettings && [ -f "$BACKUP/gsettings.txt" ]; then

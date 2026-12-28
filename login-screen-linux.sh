@@ -5,7 +5,8 @@
 # Undo (back to Mint's greeter):   sudo bash login-screen-linux.sh --undo
 set -eu
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-USER_NAME="${SUDO_USER:-$(logname 2>/dev/null || echo "$USER")}"
+if [ -n "${PKEXEC_UID:-}" ]; then USER_NAME="$(id -nu "$PKEXEC_UID")"
+else USER_NAME="${SUDO_USER:-$(logname 2>/dev/null || echo "$USER")}"; fi
 USER_HOME="$(getent passwd "$USER_NAME" | cut -d: -f6)"
 BG_DIR=/usr/share/backgrounds/outofreach
 THEME_DST=/usr/share/themes/OutOfReach-Greeter

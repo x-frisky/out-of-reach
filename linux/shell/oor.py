@@ -83,6 +83,9 @@ class Shell(Gtk.Application):
         if cmd != 'super':
             self._last_cmd_t = time.monotonic()
         if not self.started:
+            installed = os.path.exists(os.path.expanduser('~/.config/autostart/outofreach-shell.desktop'))
+            if cmd not in ('start', 'reload') and not installed:
+                return 0          # uninstalled/restored: a stray shortcut must not bring the shell back
             self.startup_shell()
         if cmd == 'spotlight' and len(args) > 1:
             self.toggle(cmd, ' '.join(args[1:]))
@@ -132,7 +135,7 @@ class Shell(Gtk.Application):
         self.started = True
         self.hold()
         self.conf = load_conf()
-        self.scale = float(self.conf.get('scale', 1.0))
+        self.scale = resolve_scale(self.conf.get('scale', 'auto'))
         from oor_overlays import install_css, Spotlight, Launchpad
         from oor_cc import ControlCenter
         install_css()
@@ -183,14 +186,15 @@ class Shell(Gtk.Application):
         import oor_widgets as W
         self.sys = W.Sys()
         self.wins = {}
-        cls = {'clock': W.Clock, 'calendar': W.Calendar, 'system': W.System, 'music': W.Music}
+        from oor_spotify import SpotifyWidget
+        cls = {'clock': W.Clock, 'calendar': W.Calendar, 'system': W.System, 'music': W.Music, 'spotify': SpotifyWidget}
         for n in self.conf['widgets'].get('enabled', []):
             if n in cls:
                 self.wins[n] = cls[n](self)
         geo, wa = primary_geometry()
         s = self.scale
         pad = int(40 * s)
-        dock_h = int((self.conf['dock'].get('icon_size', 46) + 30) * s) if self.dock else 0
+        dock_h = int((self.conf['dock'].get('icon_size', 44) + 30) * s) if self.dock else 0
         for n, w in self.wins.items():
             if n == 'clock':
                 w.place(wa.x + pad, wa.y + int(28 * s))
@@ -198,8 +202,10 @@ class Shell(Gtk.Application):
                 w.place(wa.x + pad, wa.y + int(28 * s) + int(236 * s))
             elif n == 'system':
                 w.place(wa.x + wa.width - w.W - pad, wa.y + wa.height - w.H - pad - dock_h)
-            elif n == 'music':
-                w.place(wa.x + wa.width - w.W - pad, wa.y + wa.height - w.H * 2 - pad - dock_h - 16)
+            elif n in ('music', 'spotify'):
+                sysw = self.wins.get('system')
+                above = (sysw.H + int(16 * s)) if sysw else 0
+                w.place(wa.x + wa.width - w.W - pad, wa.y + wa.height - w.H - pad - dock_h - above)
             w.show_all()
 
     # ---- smart features glue

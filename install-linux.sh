@@ -43,7 +43,7 @@ if [ ! -f "$BACKUP/.done" ]; then
       "org.cinnamon.desktop.interface gtk-theme" "org.cinnamon.desktop.interface icon-theme" \
       "org.cinnamon.desktop.interface cursor-theme" "org.cinnamon.desktop.wm.preferences theme" \
       "org.cinnamon.desktop.wm.preferences button-layout" \
-      "org.cinnamon.theme name" "org.cinnamon.desktop.background picture-uri" \
+      "org.cinnamon.theme name" "org.cinnamon.desktop.background picture-uri" "org.cinnamon panels-autohide" \
       "org.gnome.desktop.interface gtk-theme" "org.gnome.desktop.interface icon-theme" \
       "org.gnome.desktop.interface cursor-theme" "org.gnome.desktop.interface color-scheme" \
       "org.gnome.desktop.wm.preferences button-layout" \
@@ -68,7 +68,8 @@ rm -rf "$SHARE/shell" "$SHARE/icons"
 cp -r "$HERE/linux/shell" "$SHARE/shell"
 cp -r "$HERE/linux/icons" "$SHARE/icons"
 chmod +x "$SHARE/shell/oor.py"
-cp -f "$HERE/restore-linux.sh" "$HERE/README.md" "$SHARE/"
+cp -f "$HERE/restore-linux.sh" "$HERE/README.md" "$HERE/outofreach-setup.py" "$SHARE/"
+mkdir -p "$SHARE/wallpaper"; cp -f "$HERE/wallpaper/out-of-reach-4k.jpg" "$SHARE/wallpaper/"
 # old v1 widget runner
 rm -f "$SHARE/outofreach_widgets.py" "$HOME/.config/autostart/outofreach-widgets.desktop" "$HOME/.local/share/applications/outofreach-widgets.desktop"
 
@@ -130,15 +131,16 @@ mk_desktop "$APPS/oor-spotlight.desktop" "Spotlight Search" "$OOR spotlight" "$S
 mk_desktop "$APPS/oor-launchpad.desktop" "Launchpad" "$OOR launchpad" "view-app-grid"
 mk_desktop "$APPS/oor-control.desktop" "Control Center" "$OOR control" "$SHARE/icons/oor-control.png"
 mk_desktop "$APPS/oor-shell.desktop" "Out of Reach Shell (restart)" "$OOR reload" "$SHARE/icons/oor-logo.png"
-cat > "$APPS/outofreach-restore.desktop" <<EOF
+cat > "$APPS/outofreach-setup.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Out of Reach — Restore previous look
-Exec=bash '$SHARE/restore-linux.sh'
-Icon=edit-undo
+Name=Out of Reach Setup
+Comment=Install or restore the macOS-style makeover in one click
+Exec=python3 '$SHARE/outofreach-setup.py'
+Icon=$SHARE/icons/oor-logo.png
 Categories=Settings;DesktopSettings;
-Terminal=true
 EOF
+rm -f "$APPS/outofreach-restore.desktop"
 
 # ------------------------------------------------------------------ Xfce
 xset_() { # channel prop type value
@@ -297,6 +299,12 @@ apply_cinnamon() {
   gsettings set org.cinnamon.desktop.background picture-uri "file://$WALL"
   gsettings set org.cinnamon.desktop.background picture-options zoom
   gsettings set org.nemo.desktop show-desktop-icons false 2>/dev/null
+  # Cinnamon's panel is part of the desktop itself: hide it so the Out of Reach menu bar and dock take over
+  ids=$(gsettings get org.cinnamon panels-enabled 2>/dev/null | grep -oE "'[0-9]+" | tr -d "'")
+  if [ -n "$ids" ]; then
+    val="["; for i in $ids; do val="$val'$i:true',"; done; val="${val%,}]"
+    gsettings set org.cinnamon panels-autohide "$val" 2>/dev/null
+  fi
 }
 
 apply_gnome() {
@@ -349,7 +357,7 @@ X-GNOME-Autostart-enabled=true
 Hidden=false
 EOF
   pkill -f "oor[.]py" 2>/dev/null; sleep 0.8
-  nohup sh -c "sleep 1.5; exec python3 '$SHARE/shell/oor.py'" >/dev/null 2>&1 &
+  setsid -f sh -c "sleep 1.5; exec python3 '$SHARE/shell/oor.py'" >/dev/null 2>&1 < /dev/null
 else
   say "The shell needs python3-gi and gir1.2-wnck-3.0 (sudo apt install python3-gi gir1.2-wnck-3.0) — skipped"
 fi

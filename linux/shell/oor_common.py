@@ -27,7 +27,7 @@ CONF = os.path.join(CONF_DIR, 'shell.json')
 SHARE = os.path.join(HOME, '.local', 'share', 'outofreach')
 
 DEFAULTS = {
-    'scale': 1.0,
+    'scale': 'auto',          # 'auto' sizes everything from the screen; or a number like 1.25
     'tagline': 'out of reach',
     'clock_24h': True,
     'dock': {
@@ -38,7 +38,7 @@ DEFAULTS = {
         'pinned': [],                    # filled with what is installed on first run
     },
     'notch': {'enabled': True, 'weather': True, 'weather_city': ''},
-    'widgets': {'enabled': ['clock', 'calendar', 'system']},
+    'widgets': {'enabled': ['clock', 'calendar', 'system', 'spotify']},
     'menubar': {'enabled': True, 'hide_linux_panel': True, 'tray_hidden': ['nm-applet', 'nm_applet', 'blueman']},
     'hot_corners': {'bottom-left': 'launchpad', 'bottom-right': 'desktop', 'top-left': '', 'top-right': ''},
 }
@@ -54,6 +54,25 @@ PIN_CANDIDATES = [
     ['sticky', 'org.x.sticky', 'xpad'],
     ['xfce-settings-manager', 'cinnamon-settings', 'org.gnome.Settings', 'gnome-control-center'],
 ]
+
+
+def auto_scale():
+    """Scale every element from the primary screen (designed on 1366x768 = 1.0)."""
+    try:
+        disp = Gdk.Display.get_default()
+        mon = disp.get_primary_monitor() or disp.get_monitor(0)
+        g = mon.get_geometry()
+        sc = min(g.height / 768, g.width / 1366)
+        return round(max(0.85, min(2.2, sc)), 2)
+    except Exception:
+        return 1.0
+
+
+def resolve_scale(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return auto_scale()
 
 
 def app_info(did):

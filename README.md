@@ -5,26 +5,32 @@ wrapped around a Dynamic Island notch, a magnifying dock, Spotlight, Launchpad, 
 Mission Control, a Mac-style login/lock screen and a 4K "Out of Reach" wallpaper.
 Everything lives in your home folder; nothing needs `sudo` except the optional login screen.
 
-## Install
+![Out of Reach desktop](docs/screenshot.png)
+
+## Install — one click
+
+1. Download and extract this repository (or the release zip).
+2. Double-click **Out of Reach Setup** → **Install everything**.
+
+Setup installs anything your computer is missing, backs up your current desktop, removes the Linux
+panels and applies everything. Tick *Mac login & lock screen* to change that too (asks for your password).
+Works on any screen size — everything scales itself.
+
+## Restore — one click
+
+Open **Out of Reach Setup** (it is in your app menu after installing) → **Restore everything**.
+
+Full instructions, every feature and every shortcut: **[docs/MANUAL.md](docs/MANUAL.md)**.
+
+<details><summary>Terminal instead</summary>
 
 ```bash
-bash install-linux.sh
+bash install-linux.sh                       # install
+sudo bash login-screen-linux.sh             # optional Mac login screen
+bash restore-linux.sh                       # restore
+sudo bash login-screen-linux.sh --undo      # Mint's login screen back
 ```
-
-Or double-click **Install-Linux.desktop** (choose *Trust and launch* if asked).
-
-Mac login + lock screen (optional, asks for your password once):
-
-```bash
-sudo bash login-screen-linux.sh
-```
-
-## Undo
-
-```bash
-bash restore-linux.sh                    # your exact previous panel, theme, wallpaper, icons and shortcuts
-sudo bash login-screen-linux.sh --undo   # Mint's default login screen
-```
+</details>
 
 ## What you get
 
@@ -57,6 +63,9 @@ Click a module's name to open its page. Every popup closes when you click elsewh
 **Dock** — magnification, running dots, bounce on launch, window cycling, drop files on apps or the
 Trash, hides when a window touches it.
 
+**Desktop widgets** — clock, calendar, system rings and a **Spotify widget** with blurred album art,
+big cover, seek bar and shuffle / previous / play / next / repeat.
+
 **Also** — Spotlight (`Super+Space`: apps, files, calculator, web), Launchpad (tap `Super`, or `Super+A`),
 Mission Control (`F3` / `Super+Up`), edge snapping, Low Power Mode below 20 %, hot corners,
 traffic-light window buttons, red dark GTK/window theme, red-folder Papirus icons, desktop widgets
@@ -67,8 +76,7 @@ traffic-light window buttons, red dark GTK/window theme, red-folder Papirus icon
 `Super+Q` close · `Super+L` lock · `Super+←/→` tile · `Ctrl+Alt+Esc` Force Quit ·
 `Shift+Super+3/4` screenshots
 
-Settings: `~/.config/outofreach/shell.json` (dock size, magnification, autohide, pinned apps,
-hot corners, menu bar autohide `smart | always | never`, weather city, scale).
+Settings: `~/.config/outofreach/shell.json` — see the [manual](docs/MANUAL.md#5-settings-configoutofreachshelljson).
 
 ## Requirements
 

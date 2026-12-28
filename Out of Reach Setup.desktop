@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Out of Reach Setup
+Comment=Install or restore the macOS-style makeover in one click
+Exec=sh -c 'cd "$(dirname "$(readlink -f "%k")")" && exec python3 ./outofreach-setup.py'
+Icon=preferences-desktop-theme
+Terminal=false

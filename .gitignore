@@ -1,3 +1,7 @@
 __pycache__/
 *.pyc
 *.zip
+tools/source.png
+tools/preview.png
+tools/crop*.png
+tools/mask.png

@@ -125,6 +125,7 @@ class Dock(Gtk.Window):
         self.screen.force_update()
         for sig in ('window-opened', 'window-closed', 'active-window-changed', 'active-workspace-changed'):
             self.screen.connect(sig, lambda *a: self.rebuild())
+        self.screen.connect('window-opened', lambda _s, w: w.connect('state-changed', lambda *a: self.queue_draw()))
         self.rebuild()
         self.move(geo.x, geo.y + geo.height - self.WH)
         GLib.timeout_add(120, self._watch)
@@ -181,9 +182,30 @@ class Dock(Gtk.Window):
                 by_id[key] = it
                 running.append(it)
             it.windows.append(w)
-        if running:
+        # remember apps that were open, show the last 3 (not pinned, not running) like macOS
+        recent = self.conf.setdefault('recent', [])
+        old_running = {i.key for i in getattr(self, 'items', []) if i.windows and not i.pinned and i.info}
+        now_running = {i.key for i in running}
+        changed = False
+        for k in old_running - now_running:
+            if k in recent:
+                recent.remove(k)
+            recent.insert(0, k)
+            changed = True
+        del recent[3:]
+        if changed:
+            save_conf(self.shell.conf)
+        rec_items = []
+        for k in recent:
+            if k in by_id or k in now_running:
+                continue
+            info = app_info(k)
+            if info:
+                rec_items.append(Item('app', info.get_id(), info.get_display_name(), info.get_icon(), info))
+        if running or rec_items:
             items.append(Item('sep', 'sep1', '', None))
             items.extend(running)
+            items.extend(rec_items)
         items.append(Item('sep', 'sep2', '', None))
         self.trash = Item('trash', 'trash', 'Trash', self._trash_icon())
         items.append(self.trash)
@@ -216,7 +238,7 @@ class Dock(Gtk.Window):
         return True
 
     # ------------------------------------------------------------ layout
-    def _layout(self):
+    def _layout(self, advance=False):
         """Returns per-item (centre_x, size) and the background rect, in window coords."""
         B, M, P = self.B, self.M, self.PAD
         base_w = [B * 0.32 if it.kind == 'sep' else B for it in self.items]
@@ -236,6 +258,25 @@ class Dock(Gtk.Window):
             d = abs(mx - c) / (B * 2.4)
             f = (math.cos(min(1, d) * math.pi) + 1) / 2
             sizes.append(B * (1 + (M - 1) * f * hv))
+        # ease every icon toward its target size -> buttery magnification
+        if not hasattr(self, '_sz'):
+            self._sz = {}
+        smooth = []
+        if advance:
+            self._smoothing = False
+        for it, sz in zip(self.items, sizes):
+            cur = self._sz.get(it.key, sz)
+            if advance:
+                nxt = cur + (sz - cur) * 0.34
+                if abs(nxt - sz) < 0.25:
+                    nxt = sz
+                else:
+                    self._smoothing = True
+                self._sz[it.key] = nxt
+            else:
+                nxt = cur
+            smooth.append(nxt)
+        sizes = smooth
         widths = [(B * 0.32 if it.kind == 'sep' else sz) for it, sz in zip(self.items, sizes)]
         total = sum(widths) + P * (len(self.items) + 1)
         x = (self.WW - total) / 2 + P
@@ -274,7 +315,8 @@ class Dock(Gtk.Window):
         if self.hide_off.step(dt):
             moving = True
         self.move(self.geo.x, int(self.geo.y + self.geo.height - self.WH + self.hide_off.v))
-        bouncing = any(it.bounce_until > now for it in self.items)
+        self._layout(advance=True)
+        bouncing = any(it.bounce_until > now for it in self.items) or getattr(self, '_smoothing', False)
         self._shape()
         self.queue_draw()
         if moving or bouncing:
@@ -553,7 +595,8 @@ class Dock(Gtk.Window):
                 cr.restore()
             if it.windows:
                 active = self.screen.get_active_window() in it.windows
-                cr.set_source_rgba(1, 1, 1, 0.95 if active else 0.65)
+                all_min = all(w.is_minimized() for w in it.windows)
+                cr.set_source_rgba(1, 1, 1, 0.95 if active else (0.35 if all_min else 0.7))
                 cr.arc(it.x, by + bh - 3.2 * s, 2.2 * s, 0, 2 * math.pi)
                 cr.fill()
         # tooltip
