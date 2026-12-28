@@ -17,7 +17,7 @@ def blurred(pb, w, h):
 
 class SpotifyWidget(Gtk.Window):
     name = 'spotify'
-    BW, BH = 400, 168
+    BW, BH = 400, 184
 
     def __init__(self, shell):
         super().__init__(type=Gtk.WindowType.TOPLEVEL)
@@ -39,7 +39,10 @@ class SpotifyWidget(Gtk.Window):
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
         self.connect('draw', self._draw)
         self.connect('button-press-event', self._press)
-        self.connect('motion-notify-event', lambda _w, e: (setattr(self, 'mouse', (e.x / self.s, e.y / self.s)), self.queue_draw()))
+        self.connect('motion-notify-event', self._motion)
+        self.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.SCROLL_MASK)
+        self.connect('button-release-event', lambda *_: setattr(self, '_dragging_vol', False))
+        self.connect('scroll-event', self._scroll)
         self.connect('leave-notify-event', lambda *_: (setattr(self, 'mouse', (-1, -1)), self.queue_draw()))
         self.mouse = (-1, -1)
         self.hot = []
@@ -48,6 +51,26 @@ class SpotifyWidget(Gtk.Window):
         self.wave = 0.0
         self._anim = None
         GLib.timeout_add(1000, self._tick)
+
+    def _motion(self, _w, e):
+        self.mouse = (e.x / self.s, e.y / self.s)
+        vol = getattr(self, '_vol', None)
+        if getattr(self, '_dragging_vol', False) and vol and (e.state & Gdk.ModifierType.BUTTON1_MASK):
+            now = time.monotonic()
+            if now - getattr(self, '_vol_t', 0) > 0.05:     # throttle while dragging
+                self._vol_t = now
+                self.shell.media.set_app_volume((self.mouse[0] - vol[0]) / vol[2])
+        self.queue_draw()
+
+    def _scroll(self, _w, ev):
+        m = self.shell.media
+        v = m.app_volume()
+        if v is None:
+            return False
+        up = ev.direction == Gdk.ScrollDirection.UP or (ev.direction == Gdk.ScrollDirection.SMOOTH and ev.delta_y < 0)
+        m.set_app_volume(v + (0.05 if up else -0.05))
+        self.queue_draw()
+        return True
 
     def place(self, x, y):
         self.move(int(x), int(y))
@@ -155,8 +178,20 @@ class SpotifyWidget(Gtk.Window):
         text(cr, fmt(pos), tx, py + 9, 8, (1, 1, 1), 'Regular', 0.7)
         if ln:
             text(cr, '-' + fmt(max(0, ln - pos)), tx + tw, py + 9, 8, (1, 1, 1), 'Regular', 0.7, 'right')
+        # volume (Spotify's own stream)
+        vol = m.app_volume()
+        if vol is not None:
+            vy = 112
+            glyph(cr, 'speaker' if vol > 0 else 'mute', tx + 6, vy + 2, 5.5, (1, 1, 1), 0.8)
+            vx, vw = tx + 20, tw - 20
+            rrect(cr, vx, vy, vw, 4, 2); cr.set_source_rgba(1, 1, 1, 0.22); cr.fill()
+            rrect(cr, vx, vy, max(4, vw * vol), 4, 2); cr.set_source_rgba(1, 1, 1, 0.9); cr.fill()
+            cr.set_source_rgba(1, 1, 1, 1); cr.arc(vx + vw * vol, vy + 2, 5, 0, 2 * math.pi); cr.fill()
+            self._vol = (vx, vy, vw)
+        else:
+            self._vol = None
         # controls
-        cy = 138
+        cy = 152
         cx = tx + tw / 2
         self._btn(cr, 'shuffle', cx - 84, cy, 7, m.toggle_shuffle, on=bool(getattr(m, 'shuffle', False)))
         self._btn(cr, 'prev', cx - 44, cy, 9, lambda: m.cmd('Previous'))
@@ -169,6 +204,12 @@ class SpotifyWidget(Gtk.Window):
             self.shell.context_menu(ev, self)
             return True
         x, y = ev.x / self.s, ev.y / self.s
+        vol = getattr(self, '_vol', None)
+        if vol and vol[0] - 6 <= x <= vol[0] + vol[2] + 6 and vol[1] - 9 <= y <= vol[1] + 13:
+            self._dragging_vol = True
+            self.shell.media.set_app_volume((x - vol[0]) / vol[2])
+            self.queue_draw()
+            return True
         seek = getattr(self, '_seek', None)
         if seek and seek[0] <= x <= seek[0] + seek[2] and seek[1] - 8 <= y <= seek[1] + 12:
             self.shell.media.seek_to((x - seek[0]) / seek[2])

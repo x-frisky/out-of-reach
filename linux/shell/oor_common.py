@@ -789,6 +789,48 @@ class Media:
         nxt = {'None': 'Playlist', 'Playlist': 'Track', 'Track': 'None'}.get(getattr(self, 'loop', None) or 'None', 'None')
         self.set_prop('LoopStatus', GLib.Variant('s', nxt))
 
+    # ---- the player's own volume (its PulseAudio/PipeWire stream), like Spotify's volume slider
+    def _stream(self):
+        now = time.monotonic()
+        if now - getattr(self, '_stream_t', 0) < 1.5:
+            return getattr(self, '_stream_c', None)
+        self._stream_t = now
+        key = (self.player or '').lower().replace('org.mpris.mediaplayer2.', '').split('.')[0]
+        aliases = {'chromium': ('chrom', 'google'), 'chrome': ('chrom', 'google'), 'firefox': ('firefox',), 'spotify': ('spotify',)}
+        keys = aliases.get(key, (key,)) if key else ()
+        found = None
+        try:
+            for si in json.loads(run(['pactl', '--format=json', 'list', 'sink-inputs']) or '[]'):
+                pr = si.get('properties', {})
+                ident = (pr.get('application.name', '') + ' ' + pr.get('application.process.binary', '') + ' ' +
+                         pr.get('application.id', '')).lower()
+                if keys and any(k in ident for k in keys):
+                    vols = [v.get('value_percent', '100%') for v in si.get('volume', {}).values()]
+                    pct = max(int(str(v).rstrip('%') or 0) for v in vols) if vols else 100
+                    found = (si['index'], pct / 100, si.get('mute', False))
+                    break
+        except Exception:
+            found = None
+        self._stream_c = found
+        return found
+
+    def app_volume(self):
+        st = self._stream()
+        if st:
+            return st[1]
+        v = self._get(self.player, 'Volume') if self.player else None
+        return float(v) if isinstance(v, (int, float)) else None
+
+    def set_app_volume(self, frac):
+        frac = max(0.0, min(1.0, frac))
+        st = self._stream()
+        if st:
+            spawn(['pactl', 'set-sink-input-volume', str(st[0]), f'{int(frac * 100)}%'])
+            self._stream_c = (st[0], frac, st[2])
+            self._stream_t = time.monotonic()
+        else:
+            self.set_prop('Volume', GLib.Variant('d', frac))
+
     def raise_player(self):
         if self.player:
             try:

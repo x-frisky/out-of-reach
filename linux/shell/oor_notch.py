@@ -16,6 +16,7 @@ from oor_common import *
 SHELF_FILE = os.path.join(CONF_DIR, 'shelf.json')
 EAR = 0          # size of the inverted top corners
 GLOW = 12        # soft red halo around the notch
+TASK_LIVE = 8    # seconds a new download/install is shown as a live activity before moving to the Activity tab
 
 
 class Island(Gtk.Window):
@@ -116,6 +117,7 @@ class Island(Gtk.Window):
         now = time.monotonic()
         if inside:
             self._out_since = None
+            self._kbd_open = False         # the pointer has visited: normal hover rules from now on
             if self._close_src:
                 GLib.source_remove(self._close_src); self._close_src = None
             if not self.hover and not self.opened and self.nconf('hover_open', True):
@@ -129,7 +131,8 @@ class Island(Gtk.Window):
                         w_.raise_()
         else:
             self._in_since = None
-            if (self.hover or self.opened) and not self._dragging and not getattr(self.shell, '_popup_open', False):
+            if (self.hover or self.opened) and not self._dragging and not getattr(self.shell, '_popup_open', False) \
+                    and not getattr(self, '_kbd_open', False):
                 if self._out_since is None:
                     self._out_since = now
                 elif now - self._out_since > (0.45 if self.opened else 0.18):
@@ -227,13 +230,51 @@ class Island(Gtk.Window):
                 speed = 0.6 * speed + 0.4 * prev[3]
             self._dl = (dl[0], dl[1], now, speed)
         else:
-            if getattr(self, '_dl', None):
-                self._dl = None
+            self._dl = None
         self._inst = inst
+        # registry: new tasks show live for a few seconds, then live in the Activity tab
+        if not hasattr(self, 'tasks'):
+            self.tasks, self.done = {}, []
+        cur = {}
+        if getattr(self, '_dl', None):
+            cur['dl:' + self._dl[0]] = ('download', self._dl[0])
+        if inst:
+            cur[f'inst:{inst[0]}:{inst[1]}'] = ('install', f'{inst[1]}', inst[0])
+        for k, v in cur.items():
+            if k not in self.tasks:
+                self.tasks[k] = {'kind': v[0], 'label': v[1], 'verb': v[2] if len(v) > 2 else 'download', 'start': now}
+        for k in [k for k in self.tasks if k not in cur]:
+            t = self.tasks.pop(k)
+            self.done.insert(0, (t, time.time()))
+            del self.done[4:]
+            if t['kind'] == 'install':
+                self._task_finished(t)
         self._retarget()
-        if self.mode == 'live':
+        if self.mode == 'live' or self.tasks:
             self.queue_draw()
         return False
+
+    def _fresh_task(self):
+        now = time.monotonic()
+        fresh = [t for t in getattr(self, 'tasks', {}).values() if now - t['start'] < TASK_LIVE]
+        if any(t['kind'] == 'download' for t in fresh):
+            return 'dl'
+        if fresh:
+            return 'inst'
+        return None
+
+    def _task_finished(self, t):
+        verb = {'install': 'installed', 'update': 'updated', 'upgrade': 'upgraded', 'remove': 'removed',
+                'dist-upgrade': 'upgraded'}.get(t.get('verb'), 'finished')
+        app = None
+        if verb == 'installed':
+            q = t['label'].lower()
+            for info in Gio.AppInfo.get_all():
+                if info.should_show() and q in (info.get_display_name() or '').lower():
+                    app = info
+                    break
+        self.show_toast({'kind': 'taskdone', 'title': f'{t["label"]} {verb}', 'app': app}, 6)
+        spawn(['notify-send', '-i', 'emblem-ok-symbolic', f'{t["label"]} {verb}', 'Finished in the background.'])
 
     def _privacy_set(self, apps, cam):
         mic = bool(apps)
@@ -375,9 +416,10 @@ class Island(Gtk.Window):
             return self._idle_target()
         if self.timer_end:
             return 'live', 290 if self.pomo else 270, 28, 10
-        if getattr(self, '_dl', None):
+        ft = self._fresh_task()
+        if ft == 'dl' and getattr(self, '_dl', None):
             return 'live', 330, 30, 12
-        if getattr(self, '_inst', None):
+        if ft == 'inst' and getattr(self, '_inst', None):
             return 'live', 300, 28, 11
         if self.mic_on or self.cam_on:
             return 'live', 250, 26, 11
@@ -390,7 +432,7 @@ class Island(Gtk.Window):
 
     def _idle_target(self):
         style = self.nconf('idle_style', 'camera')
-        extra = 26 if (self.mic_on or self.cam_on) else 0
+        extra = (26 if (self.mic_on or self.cam_on) else 0) + (24 if getattr(self, 'tasks', None) else 0)
         if style == 'info':
             return 'idle', 206 + extra, 22, 9
         if style == 'minimal':
@@ -423,13 +465,12 @@ class Island(Gtk.Window):
         self.wave += dt * 7
         self._apply_shape()
         self.queue_draw()
-        continuous = (self.mode == 'live' and (getattr(self, '_dl', None) or getattr(self, '_inst', None))) or \
+        continuous = (self.mode == 'live' and self._fresh_task()) or \
             (self.mode in ('live', 'peek', 'open') and self.shell.media.status == 'Playing') or \
             (self.toast and self.toast.get('kind') == 'timerdone' and self.toast['until'] > now)
         if moving:
             return True
-        slow = (self.mode == 'live' and (getattr(self, '_dl', None) or getattr(self, '_inst', None))
-                and self.shell.media.status != 'Playing')
+        slow = (self.mode == 'live' and self._fresh_task() and self.shell.media.status != 'Playing')
         if slow:
             # spinners / progress sweeps: a plain repaint 8x a second, no spring/shape work
             self._anim_src = None
@@ -442,7 +483,7 @@ class Island(Gtk.Window):
         return False
 
     def _slow_tick(self):
-        if self.mode == 'live' and (getattr(self, '_dl', None) or getattr(self, '_inst', None)) and not self._anim_src:
+        if self.mode == 'live' and self._fresh_task() and not self._anim_src:
             self.queue_draw()
             return True
         self._slow_src = None
@@ -476,7 +517,7 @@ class Island(Gtk.Window):
             if self.toast and self.toast['until'] <= now:
                 self.toast = None
         self._retarget()
-        if self.mode != 'idle':          # idle notch is static: no need to repaint every second
+        if self.mode != 'idle' or getattr(self, 'tasks', None):   # idle notch is static unless something runs
             self.queue_draw()
         return True
 
@@ -757,6 +798,13 @@ class Island(Gtk.Window):
                 rrect(cr, bx + 4, h / 2 - 4, 18, 8, 2.5); cr.set_source_rgba(1, 1, 1, 0.45 * a); cr.set_line_width(1); cr.stroke()
                 rrect(cr, bx + 5.5, h / 2 - 2.5, max(1.5, 15 * b.level), 5, 1.5)
                 cr.set_source_rgba(*(GREEN if b.charging else (1, 1, 1)), a); cr.fill()
+        if getattr(self, 'tasks', None):
+            # background activity: a small red ring that steps round once a second
+            rx = x + 16
+            cr.set_line_width(1.8)
+            cr.new_path(); cr.set_source_rgba(1, 1, 1, 0.15 * a); cr.arc(rx, h / 2, 5, 0, 2 * math.pi); cr.stroke()
+            st = (int(time.time()) % 8) * math.pi / 4
+            cr.new_path(); cr.set_source_rgba(*RED_HI, a); cr.arc(rx, h / 2, 5, st, st + math.pi * 0.6); cr.stroke()
         # the camera, like the real notch
         cr.set_source_rgba(0.07, 0.07, 0.11, a)
         cr.arc(x + w / 2, h / 2, 2.8, 0, 2 * math.pi)
@@ -780,7 +828,7 @@ class Island(Gtk.Window):
     def draw_live(self, cr, x, y, w, h, a, tint):
         m = self.shell.media
         if not self.timer_end:
-            dl = getattr(self, '_dl', None)
+            dl = getattr(self, '_dl', None) if self._fresh_task() == 'dl' else None
             if dl:
                 name, size, _, speed = dl
                 glyph(cr, 'down', x + 20, h / 2, 7, RED_HI, a)
@@ -793,7 +841,7 @@ class Island(Gtk.Window):
                 rrect(cr, x + 16, h - 4, w - 32, 2, 1); cr.set_source_rgba(1, 1, 1, 0.12 * a); cr.fill()
                 rrect(cr, x + 16 + (w - 32) * ph * 0.7, h - 4, (w - 32) * 0.3, 2, 1); cr.set_source_rgba(*RED, a); cr.fill()
                 return
-            inst = getattr(self, '_inst', None)
+            inst = getattr(self, '_inst', None) if self._fresh_task() == 'inst' else None
             if inst:
                 verb, what = inst
                 self._spinner(cr, x + 20, h / 2, 6.5, a)
@@ -896,6 +944,18 @@ class Island(Gtk.Window):
                 cr.set_line_width(3.5); cr.new_path(); cr.set_source_rgba(1, 1, 1, 0.15 * a); cr.arc(cx_, cy_, 15, 0, 2 * math.pi); cr.stroke()
                 cr.new_path(); cr.set_source_rgba(*col, a); cr.arc(cx_, cy_, 15, -math.pi / 2, -math.pi / 2 + 2 * math.pi * batt / 100); cr.stroke()
                 text(cr, f'{batt}', cx_, cy_ - 8, 9, TXT, 'Bold', a, 'center')
+        elif k == 'taskdone':
+            cr.set_source_rgba(*GREEN, a); cr.arc(x + 30, h / 2, 11, 0, 2 * math.pi); cr.fill()
+            cr.set_source_rgba(0, 0, 0, a); cr.set_line_width(2.2); cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.move_to(x + 25, h / 2); cr.line_to(x + 29, h / 2 + 4); cr.line_to(x + 36, h / 2 - 4); cr.stroke()
+            text(cr, self.toast.get('title', 'Done'), x + 52, 10, 11.5, TXT, 'Bold', a, width=w - 150)
+            text(cr, 'finished in the background', x + 52, 30, 9.5, TXT_DIM, 'Regular', a)
+            app = self.toast.get('app')
+            if app:
+                bx = x + w - 84
+                rrect(cr, bx, 15, 66, 28, 14); cr.set_source_rgba(*RED, a); cr.fill()
+                text(cr, 'Open', bx + 33, 21, 10, (1, 1, 1), 'Bold', a, 'center')
+                self.hot.append((bx, 15, 66, 28, lambda *_, ap=app: (ap.launch([], Gdk.Display.get_default().get_app_launch_context()), self._dismiss_toast())))
         elif k == 'pomo':
             glyph(cr, 'timer', x + 30, h / 2, 13, RED_HI, a)
             text(cr, self.toast.get('text', ''), x + 56, 10, 11.5, TXT, 'Bold', a)
@@ -1000,6 +1060,8 @@ class Island(Gtk.Window):
         # tabs
         icons = {'media': 'music', 'shelf': 'tray', 'timer': 'timer', 'remind': 'bell', 'notes': 'note', 'clip': 'clip'}
         tabs = [(t, icons[t]) for t in self.nconf('tabs', list(icons)) if t in icons] + [('settings', 'gear')]
+        if getattr(self, 'tasks', None) or getattr(self, 'done', None):
+            tabs.insert(0, ('tasks', 'down'))
         if self.tab not in [t for t, _ in tabs]:
             self.tab = tabs[0][0]
         for i, (name, ic) in enumerate(tabs):
@@ -1073,13 +1135,19 @@ class Island(Gtk.Window):
                 continue
             glyph(cr, kind, gx, y + 116, 7, RED_HI if on else MUTED, a)
             self.hot.append((gx - 10, y + 106, 20, 20, lambda *_, c=cb: c()))
-        # volume mini slider
-        v = self.shell.volume
+        # volume: the player's own volume (Spotify's slider), falls back to system volume
+        av = m.app_volume()
         vx, vw, vy = x + w - 112, 80, y + 114
-        glyph(cr, 'mute' if v.muted else 'speaker', vx - 12, vy + 2, 6, MUTED, a)
+        if av is not None:
+            lvl, setter = av, (lambda f: m.set_app_volume(f))
+        else:
+            v = self.shell.volume
+            lvl, setter = (0 if v.muted else v.level), (lambda f: v.set(f))
+        glyph(cr, 'mute' if lvl == 0 else 'speaker', vx - 12, vy + 2, 6, MUTED, a)
         rrect(cr, vx, vy, vw, 4, 2); cr.set_source_rgba(1, 1, 1, 0.16 * a); cr.fill()
-        rrect(cr, vx, vy, max(4, vw * min(1, v.level)), 4, 2); cr.set_source_rgba(1, 1, 1, 0.8 * a); cr.fill()
-        self.hot.append((vx, vy - 8, vw, 20, lambda px, py: (v.set((px - vx) / vw), self.queue_draw())))
+        rrect(cr, vx, vy, max(4, vw * min(1, lvl)), 4, 2); cr.set_source_rgba(*RED_HI, a); cr.fill()
+        cr.set_source_rgba(1, 1, 1, a); cr.arc(vx + vw * min(1, lvl), vy + 2, 4, 0, 2 * math.pi); cr.fill()
+        self.hot.append((vx - 4, vy - 9, vw + 8, 22, lambda px, py: (setter(max(0, min(1, (px - vx) / vw))), self.queue_draw())))
 
     def tab_shelf(self, cr, x, y, w, h, a, tint):
         if not self.shelf:
@@ -1157,6 +1225,39 @@ class Island(Gtk.Window):
             text(cr, 'Quick Notes — click to start writing', x + w / 2, y + h / 2 - 16, 10.5, TXT_DIM, 'Regular', a, 'center')
             text(cr, 'saved automatically', x + w / 2, y + h / 2 + 4, 8.5, MUTED, 'Regular', a, 'center')
         self.hot.append((x + 22, y + 2, w - 44, h - 14, lambda *_: self.shell.open_notes()))
+
+    def tab_tasks(self, cr, x, y, w, h, a, tint):
+        """Activity: downloads and installs running in the background, and what just finished."""
+        text(cr, 'Activity', x + 24, y + 4, 12, TXT, 'Bold', a)
+        ry = y + 30
+        now_m = time.monotonic()
+        for t in list(getattr(self, 'tasks', {}).values())[:3]:
+            el = int(now_m - t['start'])
+            if t['kind'] == 'download':
+                glyph(cr, 'down', x + 32, ry + 9, 7, RED_HI, a)
+                dl = getattr(self, '_dl', None)
+                extra = f'{dl[1] / 1e6:.0f} MB · {dl[3] / 1e3:.0f} KB/s' if dl else ''
+                title = f'Downloading {t["label"]}'
+            else:
+                self._spinner(cr, x + 32, ry + 9, 6, a)
+                verb = {'install': 'Installing', 'update': 'Updating', 'upgrade': 'Upgrading', 'remove': 'Removing'}.get(t.get('verb'), 'Working on')
+                title, extra = f'{verb} {t["label"]}', ''
+            text(cr, title, x + 48, ry, 10, TXT, 'Bold', a, width=w - 230)
+            text(cr, (extra + '   ' if extra else '') + (f'{el // 60}m {el % 60:02d}s' if el >= 60 else f'{el}s'),
+                 x + w - 24, ry + 1, 9, MUTED, 'Regular', a, 'right')
+            ry += 26
+        if not getattr(self, 'tasks', None):
+            text(cr, 'Nothing running right now', x + 48, ry, 10, TXT_DIM, 'Regular', a)
+            ry += 26
+        if getattr(self, 'done', None):
+            text(cr, 'FINISHED', x + 24, ry + 4, 7.5, MUTED, 'Bold', a, spacing=2)
+            ry += 20
+            for t, when in self.done[:2]:
+                cr.set_source_rgba(*GREEN, a); cr.arc(x + 32, ry + 8, 4, 0, 2 * math.pi); cr.fill()
+                ago = int(time.time() - when)
+                text(cr, t['label'], x + 48, ry, 9.5, TXT_DIM, 'Regular', a, width=w - 200)
+                text(cr, f'{ago // 60} min ago' if ago >= 60 else 'just now', x + w - 24, ry, 8.5, MUTED, 'Regular', a, 'right')
+                ry += 20
 
     def tab_settings(self, cr, x, y, w, h, a, tint):
         """Customise the notch right inside it."""

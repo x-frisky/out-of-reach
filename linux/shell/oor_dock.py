@@ -5,7 +5,8 @@ import math, os, time
 from oor_common import *
 
 gi.require_version('Wnck', '3.0')
-from gi.repository import Wnck
+gi.require_version('GdkX11', '3.0')
+from gi.repository import Wnck, GdkX11
 
 TRASH_DIR = os.path.join(HOME, '.local', 'share', 'Trash', 'files')
 
@@ -125,7 +126,12 @@ class Dock(Gtk.Window):
         self.screen.force_update()
         for sig in ('window-opened', 'window-closed', 'active-window-changed', 'active-workspace-changed'):
             self.screen.connect(sig, lambda *a: self.rebuild())
-        self.screen.connect('window-opened', lambda _s, w: w.connect('state-changed', lambda *a: self.queue_draw()))
+        self.screen.connect('window-opened', lambda _s, w: w.connect('state-changed', self._state_changed))
+        for w in self.screen.get_windows() or []:
+            w.connect('state-changed', self._state_changed)
+        self.add_events(Gdk.EventMask.SCROLL_MASK)
+        self.connect('scroll-event', self._scroll)
+        self.preview = DockPreview(self)
         self.rebuild()
         self.move(geo.x, geo.y + geo.height - self.WH)
         GLib.timeout_add(120, self._watch)
@@ -196,12 +202,14 @@ class Dock(Gtk.Window):
         if changed:
             save_conf(self.shell.conf)
         rec_items = []
-        for k in recent:
+        for k in (recent if self.conf.get('show_recent', False) else []):
             if k in by_id or k in now_running:
                 continue
             info = app_info(k)
             if info:
-                rec_items.append(Item('app', info.get_id(), info.get_display_name(), info.get_icon(), info))
+                ri = Item('app', info.get_id(), info.get_display_name(), info.get_icon(), info)
+                ri.recent = True
+                rec_items.append(ri)
         if running or rec_items:
             items.append(Item('sep', 'sep1', '', None))
             items.extend(running)
@@ -219,6 +227,25 @@ class Dock(Gtk.Window):
         self.items = items
         self.queue_draw()
         self._shape()
+
+    def _state_changed(self, w, changed, new):
+        if new & (Wnck.WindowState.DEMANDS_ATTENTION | Wnck.WindowState.URGENT) and w != self.screen.get_active_window():
+            for it in self.items:
+                if w in it.windows:
+                    it.bounce_until = time.monotonic() + 1.8     # an app that needs you bounces, like macOS
+                    self._kick()
+        self.queue_draw()
+
+    def _scroll(self, _w, ev):
+        it = self._item_at(ev.x, ev.y)
+        if not it or len(it.windows) < 2:
+            return False
+        up = ev.direction == Gdk.ScrollDirection.UP or (ev.direction == Gdk.ScrollDirection.SMOOTH and ev.delta_y < 0)
+        wins = it.windows
+        act = self.screen.get_active_window()
+        i = wins.index(act) if act in wins else -1
+        self._raise(wins[(i + (-1 if up else 1)) % len(wins)], Gtk.get_current_event_time())
+        return True
 
     def _trash_icon(self):
         try:
@@ -376,6 +403,7 @@ class Dock(Gtk.Window):
         self._kick()
         if prev is not self.hovered:
             self._shape()
+            self.preview.hover(self.hovered)
         return False
 
     def _leave(self, _w, ev):
@@ -385,6 +413,7 @@ class Dock(Gtk.Window):
         self.hoverness.set(0)
         self.hovered = None
         self._kick()
+        self.preview.hover(None)
 
     def _item_at(self, x, y):
         for it in self.items:
@@ -406,6 +435,10 @@ class Dock(Gtk.Window):
             return True
         if ev.button != 1 or not it:
             return False
+        self.preview.hide_now()
+        if ev.state & Gdk.ModifierType.SHIFT_MASK and it.info:
+            self._launch(it)              # Shift+click = new window
+            return True
         if it.kind == 'launchpad':
             self.shell.toggle('launchpad')
         elif it.kind == 'trash':
@@ -472,6 +505,8 @@ class Dock(Gtk.Window):
                     add('Move Right', lambda: self._move(it, 1))
                 else:
                     add('Keep in Dock', lambda: self._pin(it))
+                if getattr(it, 'recent', False):
+                    add('Remove from Recents', lambda: self._forget(it))
             if it.windows:
                 m.append(Gtk.SeparatorMenuItem())
                 add('Quit', lambda: [w.close(Gtk.get_current_event_time()) for w in list(it.windows)])
@@ -487,6 +522,14 @@ class Dock(Gtk.Window):
             mi.set_active(self.conf.get('autohide') == mode)
             mi.connect('activate', lambda _m, md=mode: self._set_conf('autohide', md))
             sub.append(mi)
+        rec = Gtk.CheckMenuItem(label='Show recent apps')
+        rec.set_active(bool(self.conf.get('show_recent', False)))
+        rec.connect('activate', lambda _m: self._set_conf('show_recent', not self.conf.get('show_recent', False)))
+        sub.append(rec)
+        prev = Gtk.CheckMenuItem(label='Window previews on hover')
+        prev.set_active(bool(self.conf.get('previews', True)))
+        prev.connect('activate', lambda _m: self._set_conf('previews', not self.conf.get('previews', True)))
+        sub.append(prev)
         mag = Gtk.CheckMenuItem(label='Magnification')
         mag.set_active(self.M > 1.01)
         mag.connect('activate', lambda _m: self._set_conf('magnify', 1.0 if self.M > 1.01 else 1.75))
@@ -504,6 +547,13 @@ class Dock(Gtk.Window):
             self.M = v
         save_conf(self.shell.conf)
         self.rebuild()
+
+    def _forget(self, it):
+        rec = self.conf.setdefault('recent', [])
+        if it.key in rec:
+            rec.remove(it.key)
+            save_conf(self.shell.conf)
+            self.rebuild()
 
     def _pin(self, it):
         pins = self.conf.setdefault('pinned', [])
@@ -583,8 +633,8 @@ class Dock(Gtk.Window):
                 t = 1.8 - (it.bounce_until - now)
                 lift = abs(math.sin(t * math.pi * 1.6)) * self.B * 0.5 * max(0, 1 - t / 1.8)
             pb = it.pixbuf(sz)
+            ix, iy = it.x - sz / 2, base_y - sz - lift
             if pb:
-                ix, iy = it.x - sz / 2, base_y - sz - lift
                 cr.save()
                 cr.translate(ix, iy)
                 sc = sz / pb.get_width()
@@ -593,6 +643,10 @@ class Dock(Gtk.Window):
                 cr.get_source().set_filter(cairo.FILTER_GOOD)
                 cr.paint()
                 cr.restore()
+            if it.windows and any(w.needs_attention() for w in it.windows):
+                cr.set_source_rgba(*RED, 1)
+                cr.arc(ix + sz - 4 * s, iy + 5 * s, 5 * s, 0, 2 * math.pi); cr.fill()
+                cr.set_source_rgba(1, 1, 1, 0.9); cr.set_line_width(1.2); cr.arc(ix + sz - 4 * s, iy + 5 * s, 5 * s, 0, 2 * math.pi); cr.stroke()
             if it.windows:
                 active = self.screen.get_active_window() in it.windows
                 all_min = all(w.is_minimized() for w in it.windows)
@@ -601,7 +655,7 @@ class Dock(Gtk.Window):
                 cr.fill()
         # tooltip
         it = self.hovered
-        if it and self.hoverness.v > 0.6:
+        if it and self.hoverness.v > 0.6 and not self.preview.get_visible():
             tw, th = text_size(cr, it.name, 9.5 * s, 'Medium')
             pad = 9 * s
             tx = it.x - tw / 2 - pad
@@ -609,3 +663,132 @@ class Dock(Gtk.Window):
             rrect(cr, tx, ty, tw + pad * 2, th + pad, 8 * s); cr.set_source_rgba(0.12, 0.09, 0.1, 0.88); cr.fill()
             rrect(cr, tx + 0.5, ty + 0.5, tw + pad * 2 - 1, th + pad - 1, 8 * s); cr.set_source_rgba(1, 1, 1, 0.22); cr.set_line_width(1); cr.stroke()
             text(cr, it.name, it.x, ty + pad / 2, 9.5 * s, TXT, 'Medium', 1, 'center')
+
+
+
+class DockPreview(Gtk.Window):
+    """Live thumbnails of an app's windows above its dock icon. Click = switch, x = close."""
+    TW, TH = 176, 110
+
+    def __init__(self, dock):
+        super().__init__(type=Gtk.WindowType.POPUP)
+        self.dock = dock
+        make_rgba(self)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.POINTER_MOTION_MASK |
+                        Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        self.connect('draw', self._draw)
+        self.connect('button-press-event', self._press)
+        self.connect('motion-notify-event', self._motion)
+        self.connect('enter-notify-event', lambda *_: setattr(self, '_inside', True))
+        self.connect('leave-notify-event', self._leave)
+        self.item = None
+        self.thumbs = []
+        self.mouse = (-1, -1)
+        self._inside = False
+        self._src = None
+
+    def hover(self, it):
+        if self._src:
+            GLib.source_remove(self._src)
+            self._src = None
+        if it is not None and it.kind == 'app' and it.windows and self.dock.conf.get('previews', True):
+            self._src = GLib.timeout_add(550, lambda: self._open(it))
+        else:
+            self._src = GLib.timeout_add(260, self._maybe_close)
+
+    def hide_now(self):
+        if self._src:
+            GLib.source_remove(self._src)
+            self._src = None
+        self.hide()
+
+    def _maybe_close(self):
+        self._src = None
+        if not self._inside:
+            self.hide()
+        return False
+
+    def _leave(self, _w, ev):
+        if ev.detail == Gdk.NotifyType.INFERIOR:
+            return
+        self._inside = False
+        if self.dock.hovered is not self.item:
+            GLib.timeout_add(220, self._maybe_close)
+
+    def _capture(self, w):
+        try:
+            fw = GdkX11.X11Window.foreign_new_for_display(Gdk.Display.get_default(), w.get_xid())
+            pb = Gdk.pixbuf_get_from_window(fw, 0, 0, fw.get_width(), fw.get_height())
+            if pb:
+                sc = min(self.TW / pb.get_width(), (self.TH - 22) / pb.get_height())
+                return pb.scale_simple(max(1, int(pb.get_width() * sc)), max(1, int(pb.get_height() * sc)), GdkPixbuf.InterpType.BILINEAR)
+        except Exception:
+            pass
+        return None
+
+    def _open(self, it):
+        self._src = None
+        if self.dock.hovered is not it:
+            return False
+        self.item = it
+        self.thumbs = [(w, None if w.is_minimized() else self._capture(w)) for w in it.windows[:4]]
+        n = len(self.thumbs)
+        W = n * (self.TW + 12) + 12
+        H = self.TH + 24
+        self.set_size_request(W, H)
+        self.resize(W, H)
+        geo = self.dock.geo
+        x = geo.x + it.x - W / 2
+        x = max(geo.x + 6, min(geo.x + geo.width - W - 6, x))
+        y = geo.y + geo.height - self.dock.WH + self.dock.hide_off.v + (self.dock.WH - it.size - self.dock.PAD * 2 - 14) - H
+        self.move(int(x), int(y))
+        self.show_all()
+        self.queue_draw()
+        return False
+
+    def _cell(self, i):
+        return 12 + i * (self.TW + 12), 12
+
+    def _draw(self, _w, cr):
+        clear(cr)
+        w, h = self.get_size()
+        rrect(cr, 0.5, 0.5, w - 1, h - 1, 14)
+        cr.set_source_rgba(0.13, 0.10, 0.11, 0.94); cr.fill()
+        rrect(cr, 0.5, 0.5, w - 1, h - 1, 14)
+        cr.set_source_rgba(1, 1, 1, 0.2); cr.set_line_width(1); cr.stroke()
+        for i, (win, pb) in enumerate(self.thumbs):
+            cx, cy = self._cell(i)
+            hov = cx <= self.mouse[0] <= cx + self.TW and cy <= self.mouse[1] <= cy + self.TH
+            if hov:
+                rrect(cr, cx - 4, cy - 4, self.TW + 8, self.TH + 8, 10); cr.set_source_rgba(*RED, 0.85); cr.fill()
+            if pb:
+                px = cx + (self.TW - pb.get_width()) / 2
+                Gdk.cairo_set_source_pixbuf(cr, pb, px, cy)
+                cr.paint()
+            else:
+                rrect(cr, cx, cy, self.TW, self.TH - 22, 8); cr.set_source_rgba(1, 1, 1, 0.06); cr.fill()
+                text(cr, 'minimised', cx + self.TW / 2, cy + (self.TH - 22) / 2 - 8, 9, TXT_DIM, 'Regular', 1, 'center')
+            text(cr, win.get_name() or '', cx + 2, cy + self.TH - 18, 8.5, TXT, 'Medium', 1, width=self.TW - 24)
+            if hov:
+                bx, by = cx + self.TW - 8, cy + 6
+                cr.set_source_rgba(0, 0, 0, 0.75); cr.arc(bx, by, 9, 0, 2 * math.pi); cr.fill()
+                glyph(cr, 'x', bx, by, 7, (1, 1, 1), 1)
+        return False
+
+    def _motion(self, _w, ev):
+        self.mouse = (ev.x, ev.y)
+        self._inside = True
+        self.queue_draw()
+
+    def _press(self, _w, ev):
+        for i, (win, pb) in enumerate(self.thumbs):
+            cx, cy = self._cell(i)
+            if math.hypot(ev.x - (cx + self.TW - 8), ev.y - (cy + 6)) < 10:
+                win.close(Gtk.get_current_event_time())
+                self.hide()
+                return True
+            if cx <= ev.x <= cx + self.TW and cy <= ev.y <= cy + self.TH:
+                self.dock._raise(win, Gtk.get_current_event_time())
+                self.hide()
+                return True
+        return False

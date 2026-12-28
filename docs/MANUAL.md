@@ -70,8 +70,10 @@ Click a module's **name** to open its page; click the **circle** to switch it on
 Every popup closes when you click anywhere else, or press `Esc`.
 
 ### Dock
-Magnifies smoothly under the pointer, shows a dot for running apps (dim = minimised), keeps your last
-three closed apps as "recent", bounces while an app opens. Click a running app to switch to it or
+Magnifies smoothly under the pointer, shows a dot for running apps (dim = minimised), bounces while an
+app opens, and bounces with a red badge when an app needs your attention. Hover a running app for **live
+window previews** (click one to switch, ✕ to close it). Scroll on an icon to cycle its windows,
+Shift+click for a new window. *Show recent apps* (off by default) is in Dock Preferences. Click a running app to switch to it or
 cycle its windows; click again to minimise. Right-click for windows, New Window, Keep in Dock,
 Move Left/Right, Quit and Dock Preferences. Drop files on an app to open them with it, or on the Trash.
 It hides when a window touches it — push the pointer to the bottom edge to bring it back.
@@ -88,9 +90,9 @@ and quietly restarts it if it quits, so the desktop widget and the notch always 
 first time it opens; Spotify remembers you after that. Turn this off with `"spotify": {"keep_running": false}`.
 
 ### Desktop widgets
-Clock, calendar, system rings (CPU, RAM, disk, battery) and the **Spotify widget** (blurred album art,
-big cover, seek bar, shuffle / previous / play / next / repeat; "Open Spotify" or the web player when
-nothing plays). Right-click any widget for options.
+Clock, calendar, system rings (CPU, RAM, disk, battery) and the **Spotify widget** (theme glass card,
+big cover, seek bar, **Spotify's own volume** — drag or scroll — and shuffle / previous / play / next /
+repeat; "Open Spotify" when nothing plays). The notch's Now Playing tab has the same volume slider. Right-click any widget for options.
 
 ### Keyboard shortcuts
 | Keys | Action |
@@ -123,6 +125,7 @@ Everything sizes itself from your main screen (`"scale": "auto"`): 1366×768 is 
 | `dock.icon_size`, `dock.magnify` | dock icon size (px at scale 1.0) and zoom factor |
 | `dock.autohide` | `intelligent`, `always`, `never` |
 | `dock.pinned` | list of `.desktop` ids |
+| `dock.show_recent`, `dock.previews` | recent apps section, window previews on hover |
 | `menubar.autohide` | `smart`, `always`, `never` |
 | `menubar.tray_hidden` | tray apps to hide (Control Center already covers Wi-Fi/Bluetooth) |
 | `notch.weather`, `notch.weather_city` | weather in the notch (wttr.in) |

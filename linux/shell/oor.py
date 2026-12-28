@@ -121,6 +121,7 @@ class Shell(Gtk.Application):
             self.event('volume')
         elif cmd == 'island' and self.island:
             self.island.opened = not self.island.opened
+            self.island._kbd_open = self.island.opened     # opened from the keyboard: stay until dismissed
             self.island.hover = False
             if len(args) > 1:
                 self.island.tab = args[1]
