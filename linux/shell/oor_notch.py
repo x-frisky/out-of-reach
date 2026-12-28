@@ -790,7 +790,7 @@ class Island(Gtk.Window):
     def draw_idle(self, cr, x, y, w, h, a, tint):
         if self.nconf('idle_style', 'camera') == 'info':
             now = datetime.now()
-            text(cr, now.strftime('%H:%M' if self.shell.conf.get('clock_24h', True) else '%I:%M'), x + 14, (h - 15) / 2, 9, TXT, 'Bold', a)
+            text(cr, hm(now, self.shell.conf, ampm=False), x + 14, (h - 15) / 2, 9, TXT, 'Bold', a)
             b = self.shell.battery
             if b.level is not None:
                 bx = x + w - 44 - (26 if (self.mic_on or self.cam_on) else 0)
@@ -1051,7 +1051,7 @@ class Island(Gtk.Window):
             self._controls(cr, x + w - 72, 62, 30, 8, a)
         else:
             now = datetime.now()
-            text(cr, now.strftime('%H:%M' if self.shell.conf.get('clock_24h', True) else '%I:%M %p'), x + 24, 14, 26, TXT, 'Light', a)
+            text(cr, hm(now, self.shell.conf), x + 24, 14, 26, TXT, 'Light', a)
             text(cr, now.strftime('%A, %d %B'), x + 24, 58, 10, TXT_DIM, 'Regular', a)
             self._info_line(cr, x, 22, a, 'right', right=x + w - 24)
             text(cr, 'click to open · drop files to shelve', x + w - 24, 58, 8.5, MUTED, 'Regular', a, 'right')
@@ -1121,7 +1121,9 @@ class Island(Gtk.Window):
         if not self.now_playing():
             self._spotify_card(cr, x, y + 14, w, a)
             now = datetime.now()
-            text(cr, now.strftime('%H:%M'), x + 24, y + 6, 40, TXT, 'Thin', a)
+            tw_, _ = text(cr, hm(now, self.shell.conf, ampm=False), x + 24, y + 6, 40, TXT, 'Thin', a)
+            if not self.shell.conf.get('clock_24h', False):
+                text(cr, now.strftime('%p'), x + 30 + tw_, y + 14, 12, RED_HI, 'Regular', a)
             text(cr, now.strftime('%A, %d %B %Y'), x + 26, y + 64, 10, TXT_DIM, 'Regular', a)
             text(cr, self.shell.conf.get('tagline', '').upper(), x + 26, y + 84, 8, RED, 'Bold', a, spacing=4)
             # week strip
@@ -1225,7 +1227,7 @@ class Island(Gtk.Window):
             day = 'Today' if when.date() == datetime.now().date() else ('Tomorrow' if when.date() == (datetime.now() + timedelta(days=1)).date() else when.strftime('%a %d %b'))
             cr.set_source_rgba(*RED_HI, a); cr.arc(x + 30, ry + 9, 4, 0, 2 * math.pi); cr.fill()
             text(cr, r['title'], x + 42, ry, 10, TXT, 'Regular', a, width=w - 220)
-            text(cr, f'{day} {when.strftime("%H:%M")}', x + w - 60, ry + 1, 9, MUTED, 'Regular', a, 'right')
+            text(cr, f'{day} {hm(when, self.shell.conf)}', x + w - 60, ry + 1, 9, MUTED, 'Regular', a, 'right')
             cr.set_source_rgba(1, 1, 1, 0.12 * a); cr.arc(x + w - 36, ry + 9, 8, 0, 2 * math.pi); cr.fill()
             glyph(cr, 'x', x + w - 36, ry + 9, 6, TXT_DIM, a)
             self.hot.append((x + w - 46, ry - 1, 20, 20, (lambda *_, rr=r: self.shell.reminders.remove(rr))))

@@ -191,7 +191,7 @@ class MenuBar(Gtk.Window):
         # right side, laid out from the right edge
         rx = self.geo.width - 12 * s
         now = datetime.now()
-        clock = now.strftime('%a %d %b  %H:%M' if self.shell.conf.get('clock_24h', True) else '%a %d %b  %I:%M %p')
+        clock = now.strftime('%a %d %b  ') + hm(now, self.shell.conf)
         cw, _ = text_size(cr, clock, 10.5 * s, 'Medium')
         rx -= cw + 16 * s
         items.append(('clock', rx, cw + 16 * s, 'clock', None))
@@ -347,7 +347,7 @@ class MenuBar(Gtk.Window):
                 self._shadow_text(cr, ident, x + 9 * s, ty, 10.5 * s, 'Regular')
             elif ident == 'clock':
                 now = datetime.now()
-                clock = now.strftime('%a %d %b  %H:%M' if self.shell.conf.get('clock_24h', True) else '%a %d %b  %I:%M %p')
+                clock = now.strftime('%a %d %b  ') + hm(now, self.shell.conf)
                 self._shadow_text(cr, clock, x + 8 * s, ty, 10.5 * s, 'Medium')
             elif ident == 'control':
                 self._cc_glyph(cr, x + w / 2, self.H / 2, 7 * s)
@@ -1010,7 +1010,7 @@ class CalendarPopover(Overlay):
             self.hide_overlay()
             return
         now = datetime.now()
-        self.big.set_markup(f'<span size="xx-large" weight="light">{now.strftime("%H:%M")}</span>  '
+        self.big.set_markup(f'<span size="xx-large" weight="light">{hm(now, self.shell.conf)}</span>  '
                             f'<span weight="bold">{now.strftime("%A")}</span>')
         wt = self.shell.weather
         extra = f'   ·   {wt.icon} {wt.temp}  {wt.desc}' if wt and wt.temp else ''

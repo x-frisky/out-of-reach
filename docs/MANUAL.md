@@ -154,6 +154,7 @@ Everything sizes itself from your main screen (`"scale": "auto"`): 1366×768 is 
 | Key | Meaning |
 |---|---|
 | `scale` | `"auto"` or a number |
+| `clock_24h` | `false` = 12-hour clock (default), `true` = 24-hour |
 | `dock.icon_size`, `dock.magnify` | dock icon size (px at scale 1.0) and zoom factor |
 | `dock.autohide` | `intelligent`, `always`, `never` |
 | `dock.pinned` | list of `.desktop` ids |

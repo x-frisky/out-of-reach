@@ -29,7 +29,7 @@ SHARE = os.path.join(HOME, '.local', 'share', 'outofreach')
 DEFAULTS = {
     'scale': 'auto',          # 'auto' sizes everything from the screen; or a number like 1.25
     'tagline': 'out of reach',
-    'clock_24h': True,
+    'clock_24h': False,       # 12-hour clock everywhere (set true for 24-hour)
     'dock': {
         'enabled': True,
         'icon_size': 36,
@@ -77,6 +77,14 @@ def resolve_scale(v):
         return float(v)
     except (TypeError, ValueError):
         return auto_scale()
+
+
+def hm(dt, conf=None, ampm=True):
+    """Time of day in the user's format: '11:59 PM' (12-hour, default) or '23:59'."""
+    if conf is not None and conf.get('clock_24h', False):
+        return dt.strftime('%H:%M')
+    t = dt.strftime('%I:%M').lstrip('0') or '12:00'
+    return f'{t} {dt.strftime("%p")}' if ampm else t
 
 
 def app_info(did):

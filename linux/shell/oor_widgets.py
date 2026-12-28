@@ -44,7 +44,7 @@ DEFAULTS = {
     'scale': 1.0,
     'tagline': 'out of reach',
     'glass_alpha': 0.42,
-    'clock_24h': True,
+    'clock_24h': False,
     'top_offset': 84,   # room for a row of desktop icons above the clock (set 0 if you hide icons)
 }
 
@@ -494,7 +494,8 @@ class Notch(Widget):
         cr.stroke()
         cr.restore()
         now = datetime.now()
-        hm = now.strftime('%H:%M' if self.app.conf.get('clock_24h', True) else '%I:%M').lstrip('0') or '0'
+        from oor_common import hm as _hm
+        hm = _hm(now, self.app.conf, ampm=False)
         a = 1 - min(1, self.t * 2.2)  # collapsed content alpha
         if a > 0.01:
             text(cr, hm, x + 18, 7, 11, TXT, 'SemiBold', a)
@@ -550,14 +551,20 @@ class Clock(Widget):
 
     def paint(self, cr):
         now = datetime.now()
-        hm = now.strftime('%H:%M' if self.app.conf.get('clock_24h', True) else '%I:%M')
+        from oor_common import hm as _hm
+        twelve = not self.app.conf.get('clock_24h', False)
+        hm = _hm(now, self.app.conf, ampm=False)
         # glow
         cr.save()
         for i, al in ((6, 0.05), (3, 0.08)):
             text(cr, hm, 4 - i / 2, 0 - i / 2, 92, RED, 'Thin', al)
         cr.restore()
         w, _ = text(cr, hm, 4, 0, 92, TXT, 'Thin')
-        text(cr, now.strftime('%S'), 10 + w, 34, 18, RED, 'Light')
+        if twelve:
+            text(cr, now.strftime('%p'), 12 + w, 30, 18, RED, 'Regular')     # AM / PM
+            text(cr, now.strftime('%S'), 12 + w, 56, 12, RED, 'Light', 0.7)
+        else:
+            text(cr, now.strftime('%S'), 10 + w, 34, 18, RED, 'Light')
         text(cr, now.strftime('%A').upper(), 10, 140, 17, (1, 1, 1), 'Bold', 0.92, spacing=9)
         text(cr, now.strftime('%d %B %Y').upper(), 10, 168, 11, TXT_DIM, 'Regular', spacing=5)
         cr.set_source_rgba(1, 1, 1, 0.8)

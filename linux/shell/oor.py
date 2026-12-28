@@ -221,7 +221,7 @@ class Shell(Gtk.Application):
     def _add_reminder(self, text):
         title, when = self.reminders.add(text)
         if self.island:
-            self.island.show_toast({'kind': 'pomo', 'text': f'Reminder set: {title}', 'sub': when.strftime('%A %H:%M')}, 3)
+            self.island.show_toast({'kind': 'pomo', 'text': f'Reminder set: {title}', 'sub': when.strftime('%A ') + hm(when, self.conf)}, 3)
 
     def new_reminder(self):
         self.remind_popup.open()
