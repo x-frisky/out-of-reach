@@ -80,7 +80,7 @@ class Dock(Gtk.Window):
         s = shell.scale
         self.B = self.conf.get('icon_size', 46) * s
         self.M = self.conf.get('magnify', 1.75)
-        self.PAD = 7 * s
+        self.PAD = 6 * s
         self.set_title('outofreach-dock')
         self.set_decorated(False)
         self.set_resizable(False)

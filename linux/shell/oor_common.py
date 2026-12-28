@@ -32,12 +32,15 @@ DEFAULTS = {
     'clock_24h': True,
     'dock': {
         'enabled': True,
-        'icon_size': 44,
-        'magnify': 1.6,
+        'icon_size': 36,
+        'magnify': 1.55,
         'autohide': 'intelligent',      # intelligent | always | never
         'pinned': [],                    # filled with what is installed on first run
     },
-    'notch': {'enabled': True, 'weather': True, 'weather_city': ''},
+    'notch': {'enabled': True, 'weather': True, 'weather_city': '',
+              'idle_style': 'camera',        # camera | info | minimal
+              'hover_open': True, 'live': True, 'bounce': True,
+              'tabs': ['media', 'shelf', 'timer', 'remind', 'notes', 'clip']},
     'widgets': {'enabled': ['clock', 'calendar', 'system', 'spotify']},
     'spotify': {'keep_running': True},
     'menubar': {'enabled': True, 'hide_linux_panel': True, 'tray_hidden': ['nm-applet', 'nm_applet', 'blueman']},
@@ -340,6 +343,15 @@ def glyph(cr, kind, cx, cy, r, color=TXT, alpha=1.0):
     elif kind == 'repeat':
         cr.set_line_width(max(1.3, r * 0.14))
         rrect(cr, cx - r * 0.7, cy - r * 0.45, r * 1.4, r * 0.9, r * 0.35); cr.stroke()
+    elif kind == 'gear':
+        cr.set_line_width(max(1.3, r * 0.15))
+        for i in range(8):
+            ang = i * math.pi / 4
+            cr.move_to(cx + math.cos(ang) * r * 0.55, cy + math.sin(ang) * r * 0.55)
+            cr.line_to(cx + math.cos(ang) * r * 0.85, cy + math.sin(ang) * r * 0.85)
+        cr.stroke()
+        cr.new_path(); cr.arc(cx, cy, r * 0.5, 0, 2 * math.pi); cr.stroke()
+        cr.new_path(); cr.arc(cx, cy, r * 0.18, 0, 2 * math.pi); cr.fill()
     elif kind == 'x':
         cr.set_line_width(max(1.3, r * 0.18)); cr.set_line_cap(cairo.LINE_CAP_ROUND)
         cr.move_to(cx - r * 0.45, cy - r * 0.45); cr.line_to(cx + r * 0.45, cy + r * 0.45)

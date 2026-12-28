@@ -59,7 +59,10 @@ class Island(Gtk.Window):
         self.connect('drag-data-get', self._drag_get)
         self.connect('drag-end', lambda *_: setattr(self, '_dragging', None))
 
-        self.w = Spring(124); self.h = Spring(22); self.r = Spring(9)
+        nc = shell.conf.get('notch', {})
+        k, d = (300, 17) if nc.get('bounce', True) else (260, 26)     # under-damped = Dynamic-Island bounce
+        self.w = Spring(124, k, d); self.h = Spring(22, k, d); self.r = Spring(9, k, d)
+        self._glow_t = 0
         self.content = Spring(1.0, 180, 24)
         self.mode = 'idle'
         self.tab = 'media'
@@ -114,7 +117,7 @@ class Island(Gtk.Window):
             self._out_since = None
             if self._close_src:
                 GLib.source_remove(self._close_src); self._close_src = None
-            if not self.hover and not self.opened:
+            if not self.hover and not self.opened and self.nconf('hover_open', True):
                 if self._in_since is None:
                     self._in_since = now
                 elif now - self._in_since > 0.09:
@@ -252,6 +255,19 @@ class Island(Gtk.Window):
         self.clips.insert(0, txt)
         del self.clips[15:]
 
+    def nconf(self, key, default=None):
+        return self.shell.conf.get('notch', {}).get(key, default)
+
+    def set_nconf(self, key, value):
+        self.shell.conf.setdefault('notch', {})[key] = value
+        save_conf(self.shell.conf)
+        if key == 'bounce':
+            k, d = (300, 17) if value else (260, 26)
+            for sp in (self.w, self.h, self.r):
+                sp.k, sp.d = k, d
+        self._retarget()
+        self.queue_draw()
+
     # ------------------------------------------------------------ geometry
     def place(self):
         geo, _ = primary_geometry()
@@ -287,6 +303,8 @@ class Island(Gtk.Window):
             if self.toast.get('kind') == 'file':
                 return 'toast', 400, 70, 28
             return 'toast', 380, 58, 26
+        if not self.nconf('live', True):
+            return self._idle_target()
         if self.timer_end:
             return 'live', 290 if self.pomo else 270, 28, 10
         nr = self.shell.reminders.next() if getattr(self.shell, 'reminders', None) else None
@@ -294,9 +312,16 @@ class Island(Gtk.Window):
             return 'live', 300, 28, 10
         if m.active and m.status == 'Playing':
             return 'live', 290, 28, 10
-        if self.mic_on or self.cam_on:
-            return 'idle', 150, 22, 9
-        return 'idle', 124, 22, 9
+        return self._idle_target()
+
+    def _idle_target(self):
+        style = self.nconf('idle_style', 'camera')
+        extra = 26 if (self.mic_on or self.cam_on) else 0
+        if style == 'info':
+            return 'idle', 206 + extra, 22, 9
+        if style == 'minimal':
+            return 'idle', 96 + extra, 18, 8
+        return 'idle', 124 + extra, 22, 9
 
     def _retarget(self):
         mode, w, h, r = self._target()
@@ -374,6 +399,7 @@ class Island(Gtk.Window):
                 self.toast = {'kind': 'track', 'until': now + 3.0}
         elif kind in ('plugged', 'unplugged', 'lowbattery', 'timerdone', 'lowpower-on', 'lowpower-off'):
             self.toast = {'kind': kind, 'until': now + (6.0 if kind == 'timerdone' else 3.0)}
+            self._glow_t = now
         self._retarget()
         self.queue_draw()
 
@@ -578,6 +604,13 @@ class Island(Gtk.Window):
             rrect(cr, x, y - r, w, h + r, r)
             cr.set_source(g)
             cr.fill()
+        ga = 1 - (time.monotonic() - self._glow_t) / 1.4
+        if ga > 0:
+            rrect(cr, x + 1, y - r, w - 2, h + r - 1, r)
+            cr.set_source_rgba(*RED_HI, 0.9 * ga * (0.6 + 0.4 * math.sin(time.time() * 10)))
+            cr.set_line_width(2.2)
+            cr.stroke()
+            self._animate()
         a = max(0.0, min(1.0, self.content.v))
         # only draw content once the shape is close to its target size
         sizeok = 1 - min(1, abs(self.w.v - self.w.target) / 60 + abs(self.h.v - self.h.target) / 30)
@@ -603,7 +636,17 @@ class Island(Gtk.Window):
             cr.fill()
 
     def draw_idle(self, cr, x, y, w, h, a, tint):
-        # just the camera, like the real notch
+        if self.nconf('idle_style', 'camera') == 'info':
+            now = datetime.now()
+            text(cr, now.strftime('%H:%M' if self.shell.conf.get('clock_24h', True) else '%I:%M'), x + 14, (h - 15) / 2, 9, TXT, 'Bold', a)
+            b = self.shell.battery
+            if b.level is not None:
+                bx = x + w - 44 - (26 if (self.mic_on or self.cam_on) else 0)
+                text(cr, f'{round(b.level * 100)}', bx, (h - 15) / 2, 9, GREEN if b.charging else TXT, 'Bold', a, 'right')
+                rrect(cr, bx + 4, h / 2 - 4, 18, 8, 2.5); cr.set_source_rgba(1, 1, 1, 0.45 * a); cr.set_line_width(1); cr.stroke()
+                rrect(cr, bx + 5.5, h / 2 - 2.5, max(1.5, 15 * b.level), 5, 1.5)
+                cr.set_source_rgba(*(GREEN if b.charging else (1, 1, 1)), a); cr.fill()
+        # the camera, like the real notch
         cr.set_source_rgba(0.07, 0.07, 0.11, a)
         cr.arc(x + w / 2, h / 2, 2.8, 0, 2 * math.pi)
         cr.fill()
@@ -743,6 +786,7 @@ class Island(Gtk.Window):
     def show_toast(self, d, secs=3.5):
         d['until'] = time.monotonic() + secs
         self.toast = d
+        self._glow_t = time.monotonic()
         self._retarget()
 
     def _dismiss_toast(self):
@@ -777,7 +821,7 @@ class Island(Gtk.Window):
         """weather · battery line"""
         parts = []
         wt = self.shell.weather
-        if wt and wt.temp:
+        if wt and wt.temp and self.nconf('weather', True):
             parts.append(f'{wt.icon} {wt.temp}')
         b = self.shell.battery
         if b.level is not None:
@@ -803,7 +847,10 @@ class Island(Gtk.Window):
 
     def draw_open(self, cr, x, y, w, h, a, tint):
         # tabs
-        tabs = (('media', 'music'), ('shelf', 'tray'), ('timer', 'timer'), ('remind', 'bell'), ('notes', 'note'), ('clip', 'clip'))
+        icons = {'media': 'music', 'shelf': 'tray', 'timer': 'timer', 'remind': 'bell', 'notes': 'note', 'clip': 'clip'}
+        tabs = [(t, icons[t]) for t in self.nconf('tabs', list(icons)) if t in icons] + [('settings', 'gear')]
+        if self.tab not in [t for t, _ in tabs]:
+            self.tab = tabs[0][0]
         for i, (name, ic) in enumerate(tabs):
             tx = x + 22 + i * 38
             if self.tab == name:
@@ -959,6 +1006,42 @@ class Island(Gtk.Window):
             text(cr, 'Quick Notes — click to start writing', x + w / 2, y + h / 2 - 16, 10.5, TXT_DIM, 'Regular', a, 'center')
             text(cr, 'saved automatically', x + w / 2, y + h / 2 + 4, 8.5, MUTED, 'Regular', a, 'center')
         self.hot.append((x + 22, y + 2, w - 44, h - 14, lambda *_: self.shell.open_notes()))
+
+    def tab_settings(self, cr, x, y, w, h, a, tint):
+        """Customise the notch right inside it."""
+        def pill(px, py, label, on, cb, wdt=None):
+            tw, _ = text_size(cr, label, 8.5, 'Bold')
+            pw = wdt or tw + 22
+            rrect(cr, px, py, pw, 22, 11)
+            cr.set_source_rgba(*(RED if on else (1, 1, 1)), (0.95 if on else 0.08) * a); cr.fill()
+            text(cr, label, px + pw / 2, py + 4, 8.5, (1, 1, 1), 'Bold', a if on else 0.75 * a, 'center')
+            self.hot.append((px, py, pw, 22, lambda *_: cb()))
+            return pw
+        rows_x = x + 24
+        text(cr, 'Idle look', rows_x, y + 6, 9, TXT_DIM, 'Regular', a)
+        px = rows_x + 92
+        for style, lab in (('camera', 'Camera'), ('info', 'Time & battery'), ('minimal', 'Minimal')):
+            px += pill(px, y + 2, lab, self.nconf('idle_style', 'camera') == style,
+                       (lambda st=style: self.set_nconf('idle_style', st))) + 6
+        text(cr, 'Behaviour', rows_x, y + 36, 9, TXT_DIM, 'Regular', a)
+        px = rows_x + 92
+        for key, lab in (('hover_open', 'Open on hover'), ('live', 'Live activities'), ('bounce', 'Bounce'), ('weather', 'Weather')):
+            on = self.nconf(key, True)
+            px += pill(px, y + 32, lab, on, (lambda k=key, v=on: self.set_nconf(k, not v))) + 6
+        text(cr, 'Tabs', rows_x, y + 66, 9, TXT_DIM, 'Regular', a)
+        px = rows_x + 92
+        cur = list(self.nconf('tabs', ['media', 'shelf', 'timer', 'remind', 'notes', 'clip']))
+        for t, lab in (('media', 'Music'), ('shelf', 'Shelf'), ('timer', 'Timer'), ('remind', 'Reminders'), ('notes', 'Notes'), ('clip', 'Clipboard')):
+            def flip(t=t):
+                tabs = list(self.nconf('tabs', ['media', 'shelf', 'timer', 'remind', 'notes', 'clip']))
+                if t in tabs and len(tabs) > 1:
+                    tabs.remove(t)
+                elif t not in tabs:
+                    order = ['media', 'shelf', 'timer', 'remind', 'notes', 'clip']
+                    tabs = [o for o in order if o in tabs or o == t]
+                self.set_nconf('tabs', tabs)
+            px += pill(px, y + 62, lab, t in cur, flip) + 5
+        text(cr, 'Changes apply instantly · more in ~/.config/outofreach/shell.json', rows_x, y + h - 20, 8, MUTED, 'Regular', a)
 
     def tab_clip(self, cr, x, y, w, h, a, tint):
         if not self.clips:

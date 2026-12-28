@@ -51,6 +51,10 @@ From a terminal: `bash ~/.local/share/outofreach/restore-linux.sh` and
   screenshots, Bluetooth devices with battery, Low Power Mode, and orange/green dots when the
   microphone/camera is in use.
 - Scroll on the notch to change the volume.
+- **Customise it** in its own **Settings tab** (gear icon): idle look (*Camera*, *Time & battery*,
+  *Minimal*), open on hover, live activities, bouncy animation, weather, and which tabs are shown.
+  Changes apply instantly. It moves with a springy Dynamic-Island bounce and glows red when
+  something pops up.
 
 ### Reminders
 Type naturally: `call mom at 18:30`, `stretch in 20m`, `tea in 1h`, `pay rent tomorrow 9:00`.
@@ -122,6 +126,9 @@ Everything sizes itself from your main screen (`"scale": "auto"`): 1366×768 is 
 | `menubar.autohide` | `smart`, `always`, `never` |
 | `menubar.tray_hidden` | tray apps to hide (Control Center already covers Wi-Fi/Bluetooth) |
 | `notch.weather`, `notch.weather_city` | weather in the notch (wttr.in) |
+| `notch.idle_style` | `camera`, `info` (time & battery), `minimal` |
+| `notch.hover_open`, `notch.live`, `notch.bounce` | open on hover, live activities, bouncy animation |
+| `notch.tabs` | which tabs show: `media`, `shelf`, `timer`, `remind`, `notes`, `clip` |
 | `widgets.enabled` | any of `clock`, `calendar`, `system`, `spotify` |
 | `spotify.keep_running` | keep Spotify running hidden in the background (`true`/`false`) |
 | `hot_corners` | `launchpad`, `desktop`, `mission`, `spotlight`, `control`, `lock` or `""` |

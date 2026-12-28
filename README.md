@@ -45,7 +45,7 @@ pointer to the top edge beside the notch.
 - Right side: tray apps, battery, sound, Bluetooth, Wi-Fi menu (join networks), Focus moon,
   Spotlight, Control Center, clock (calendar + weather)
 
-**Dynamic Island**
+**Dynamic Island** — customisable from its own Settings tab (idle look, hover, live activities, bounce, tabs)
 - Idle: a small black notch with a camera dot. Opens when the pointer is over it, from any direction.
 - Live: album art + visualizer, timer / Focus countdown, next reminder within 15 minutes
 - HUD for volume and brightness · pop-ups for new song, charger, low battery, finished downloads,
