@@ -1,0 +1,83 @@
+# Out of Reach — a macOS-style makeover for Linux Mint
+
+A deep-red, macOS Tahoe/Golden Gate–style desktop for **Linux Mint (Xfce)**: a transparent menu bar
+wrapped around a Dynamic Island notch, a magnifying dock, Spotlight, Launchpad, Control Center,
+Mission Control, a Mac-style login/lock screen and a 4K "Out of Reach" wallpaper.
+Everything lives in your home folder; nothing needs `sudo` except the optional login screen.
+
+## Install
+
+```bash
+bash install-linux.sh
+```
+
+Or double-click **Install-Linux.desktop** (choose *Trust and launch* if asked).
+
+Mac login + lock screen (optional, asks for your password once):
+
+```bash
+sudo bash login-screen-linux.sh
+```
+
+## Undo
+
+```bash
+bash restore-linux.sh                    # your exact previous panel, theme, wallpaper, icons and shortcuts
+sudo bash login-screen-linux.sh --undo   # Mint's default login screen
+```
+
+## What you get
+
+**Menu bar** — replaces the Xfce panel. Transparent over the desktop; when an app reaches the top it
+hides so only the notch stays, and slides back (solid black, blended with the notch) when you push the
+pointer to the top edge beside the notch.
+- Logo menu: About This Computer, System Settings, App Store, Recent Items, Force Quit, Sleep,
+  Restart, Shut Down, Lock Screen, Log Out
+- Bold app name (Hide, Hide Others, Show All, Quit) · File / Edit / View (sent to the active app) ·
+  Window (Minimize, Zoom, Fill, Center, halves and quarters) · Help
+- Slide along the bar while a menu is open to switch menus
+- Right side: tray apps, battery, sound, Bluetooth, Wi-Fi menu (join networks), Focus moon,
+  Spotlight, Control Center, clock (calendar + weather)
+
+**Dynamic Island**
+- Idle: a small black notch with a camera dot. Opens when the pointer is over it, from any direction.
+- Live: album art + visualizer, timer / Focus countdown, next reminder within 15 minutes
+- HUD for volume and brightness · pop-ups for new song, charger, low battery, finished downloads,
+  new screenshots, Bluetooth devices with battery, Low Power Mode, and orange/green dots when the
+  microphone/camera is in use
+- Click (or `Super+N`) for tabs: **Now Playing** (Spotify card, shuffle/repeat, seek, volume) ·
+  **Shelf** (drag files in and out) · **Timer** + Focus 25/5 Pomodoro (turns on Do Not Disturb) ·
+  **Reminders** (“call mom at 18:30”, “stretch in 20m”) · **Quick Notes** · **Clipboard** (memory only)
+
+**Control Center** (`Super+C`) — Wi-Fi, Bluetooth, Focus, Keep Awake, Display (real backlight,
+Night Shift), Sound (volume, output and input device), quick controls (Airplane Mode, Mic Off,
+Night Shift, Timer, Mission Control, Calculator), Now Playing, screenshot / lock / settings / power.
+Click a module's name to open its page. Every popup closes when you click elsewhere.
+
+**Dock** — magnification, running dots, bounce on launch, window cycling, drop files on apps or the
+Trash, hides when a window touches it.
+
+**Also** — Spotlight (`Super+Space`: apps, files, calculator, web), Launchpad (tap `Super`, or `Super+A`),
+Mission Control (`F3` / `Super+Up`), edge snapping, Low Power Mode below 20 %, hot corners,
+traffic-light window buttons, red dark GTK/window theme, red-folder Papirus icons, desktop widgets
+(clock, calendar, system rings).
+
+**Shortcuts** — `Super` Launchpad · `Super+Space` Spotlight · `Super+C` Control Center ·
+`Super+N` island · `Super+R` new reminder · `F3`/`Super+Up` Mission Control · `Super+H` hide ·
+`Super+Q` close · `Super+L` lock · `Super+←/→` tile · `Ctrl+Alt+Esc` Force Quit ·
+`Shift+Super+3/4` screenshots
+
+Settings: `~/.config/outofreach/shell.json` (dock size, magnification, autohide, pinned apps,
+hot corners, menu bar autohide `smart | always | never`, weather city, scale).
+
+## Requirements
+
+Linux Mint 22 Xfce (other Xfce/Cinnamon/GNOME desktops get the parts they support),
+`python3-gi`, `gir1.2-wnck-3.0`, PulseAudio/PipeWire (`pactl`), NetworkManager (`nmcli`), `bluetoothctl`.
+
+## Credits and licences
+
+- GTK/xfwm4 theme is derived from **Mint-Y-Dark-Red** by the Linux Mint team (GPL-3.0).
+- Icons build on **Papirus** (GPL-3.0) when installed; the cursor is **Bibata** (GPL-3.0) when installed.
+- The wallpaper is based on the "Out of Reach" cover art; it belongs to its owner and is included for personal use only.
+- Everything else in this repository: MIT.

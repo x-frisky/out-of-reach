@@ -1,0 +1,30 @@
+/* ---- Out of Reach: macOS-style login & lock screen (lightdm-gtk-greeter) ---- */
+#panel_window { background: transparent; background-image: none; box-shadow: none; border: none; color: #ffffff; padding: 10px 14px 0 14px; }
+#panel_window menubar, #panel_window menuitem { background: transparent; background-image: none; border: none; box-shadow: none; color: #ffffff; }
+#panel_window label { color: #ffffff; text-shadow: 0 1px 4px rgba(0,0,0,0.55); font-size: 14px; }
+/* the clock is the big centred time, like the macOS lock screen */
+#panel_window #clock_menuitem, #panel_window #clock_menuitem label { font-size: 22px; font-weight: 300; }
+#panel_window menuitem:hover { background-color: rgba(255,255,255,0.18); border-radius: 8px; }
+window#login_window, #login_window, #restart_dialog, #shutdown_dialog { background: transparent; background-image: none; border: none; box-shadow: none; }
+#login_window #content_frame, #login_window #buttonbox_frame { background: transparent; background-image: none; border: none; box-shadow: none; padding: 0; }
+#login_window label { color: #ffffff; text-shadow: 0 1px 3px rgba(0,0,0,0.55); }
+#login_window #user_combobox, #login_window #user_combobox button, #login_window #user_combobox box, #login_window #user_combobox cellview {
+  background: transparent; background-image: none; border: none; box-shadow: none; color: #ffffff; outline: none; }
+#login_window #user_combobox * { color: #ffffff; font-size: 17px; font-weight: bold; }
+#login_window #user_combobox arrow { opacity: 0; min-width: 0; min-height: 0; -gtk-icon-source: none; }
+#login_window entry#prompt_entry, #login_window #prompt_entry {
+  background-color: rgba(255,255,255,0.22); background-image: none; color: #ffffff; caret-color: #ffffff;
+  border: 1px solid rgba(255,255,255,0.45); border-radius: 999px; box-shadow: none; outline: none;
+  padding: 4px 16px; min-height: 26px; min-width: 220px; }
+#login_window entry#prompt_entry:focus { border-color: rgba(255,255,255,0.80); background-color: rgba(255,255,255,0.28); }
+#login_window entry#prompt_entry image { color: #ffffff; }
+#login_window button#login_button, #login_window button#cancel_button, #login_window #login_button, #login_window #cancel_button {
+  background-color: rgba(255,255,255,0.22); background-image: none; color: #ffffff; border: 1px solid rgba(255,255,255,0.40);
+  border-radius: 999px; box-shadow: none; padding: 2px 14px; min-height: 26px; text-shadow: none; }
+#login_window #login_button:hover, #login_window #cancel_button:hover { background-color: rgba(255,255,255,0.34); }
+#login_window #login_button label, #login_window #cancel_button label { color: #ffffff; }
+#greeter_infobar, #greeter_infobar revealer > box { background-color: rgba(0,0,0,0.40); background-image: none; border-radius: 12px; border: none; color: #fff; }
+#greeter_infobar label { color: #fff; }
+menu, .menu { background-color: rgba(36,28,30,0.96); border-radius: 11px; border: 1px solid rgba(255,255,255,0.16); padding: 5px; color: #fff; }
+menu menuitem { padding: 4px 10px; border-radius: 6px; color: #fff; }
+menu menuitem:hover { background-color: #ff1f35; }

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Install Out of Reach (Linux)
+Comment=Apply the Out of Reach theme, 4K wallpaper and widgets
+Exec=sh -c 'cd "$(dirname "$(readlink -f "%k")")" && bash ./install-linux.sh; echo; echo Press Enter to close; read x'
+Icon=preferences-desktop-theme
+Terminal=true

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=OutOfReach
+Comment=Out of Reach - deep red dark theme (based on Mint-Y-Dark-Red, GPL-3)
+Encoding=UTF-8
+
+[X-GNOME-Metatheme]
+GtkTheme=OutOfReach
+MetacityTheme=Mint-Y
+IconTheme=Mint-Y-Red
+CursorTheme=Bibata-Modern-Classic
+ButtonLayout=:minimize,maximize,close

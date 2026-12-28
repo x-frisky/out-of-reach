@@ -1,0 +1,1004 @@
+"""Dynamic Island for the top of the screen.
+
+idle      tiny black pill that merges into the menu bar
+live      music playing -> album art + visualizer; timer running -> countdown
+hud       volume / brightness changes replace the system OSD
+toast     new track, charger plugged / unplugged, low battery, timer finished
+peek      hover: now playing with controls, or date / weather / battery
+open      click: tabs for Now Playing, File Shelf (drag files in and out) and Timer
+"""
+import json, math, os, re, subprocess, threading, time, calendar
+from datetime import datetime, timedelta
+from urllib.parse import unquote, urlparse
+
+from oor_common import *
+
+SHELF_FILE = os.path.join(CONF_DIR, 'shelf.json')
+EAR = 0          # size of the inverted top corners
+
+
+class Island(Gtk.Window):
+    MAXW, MAXH = 540, 200
+
+    def __init__(self, shell):
+        super().__init__(type=Gtk.WindowType.TOPLEVEL)
+        self.shell = shell
+        self.s = shell.scale
+        self.set_title('outofreach-island')
+        self.set_decorated(False)
+        self.set_resizable(False)
+        self.set_skip_taskbar_hint(True)
+        self.set_skip_pager_hint(True)
+        self.set_accept_focus(False)
+        self.set_focus_on_map(False)
+        self.set_type_hint(Gdk.WindowTypeHint.DOCK)
+        self.set_keep_above(True)
+        self.stick()
+        make_rgba(self)
+        self.WW = int((self.MAXW + 2 * EAR + 4) * self.s)
+        self.WH = int((self.MAXH + 4) * self.s)
+        self.set_default_size(self.WW, self.WH)
+        self.set_size_request(self.WW, self.WH)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK |
+                        Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK |
+                        Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.SCROLL_MASK)
+        self.connect('draw', self._draw)
+        self.connect('button-press-event', self._press)
+        self.connect('button-release-event', self._release)
+        self.connect('motion-notify-event', self._motion)
+        self.connect('enter-notify-event', self._enter)
+        self.connect('leave-notify-event', self._leave)
+        self.connect('scroll-event', self._scroll)
+        self.connect('realize', lambda *_: self._apply_shape())
+        # drag & drop shelf
+        self.drag_dest_set(Gtk.DestDefaults.ALL, [Gtk.TargetEntry.new('text/uri-list', 0, 0)],
+                           Gdk.DragAction.COPY | Gdk.DragAction.MOVE | Gdk.DragAction.LINK)
+        self.connect('drag-motion', self._drag_motion)
+        self.connect('drag-leave', lambda *_: self._schedule_close(900))
+        self.connect('drag-data-received', self._drop)
+        self.connect('drag-data-get', self._drag_get)
+        self.connect('drag-end', lambda *_: setattr(self, '_dragging', None))
+
+        self.w = Spring(124); self.h = Spring(22); self.r = Spring(9)
+        self.content = Spring(1.0, 180, 24)
+        self.mode = 'idle'
+        self.tab = 'media'
+        self.hover = False
+        self.opened = False
+        self.toast = None            # dict(kind, until, ...)
+        self.hud = None              # dict(kind, until)
+        self.hot = []
+        self.shelf = self._load_shelf()
+        self._press_item = None
+        self._dragging = None
+        self._close_src = None
+        self._hover_src = None
+        self._anim_src = None
+        self._last = time.monotonic()
+        self.wave = 0.0
+        self.timer_end = None        # monotonic deadline
+        self.timer_left = 0          # seconds remaining when paused
+        self.timer_total = 300
+        self._hover_xy = (0, 0)
+        # privacy indicators, file pop-ups, clipboard history
+        self.mic_on = self.cam_on = False
+        self.mic_apps = []
+        self.clips = []
+        self._file_seen = set()
+        self._monitors = []
+        self.place()
+        GLib.timeout_add(1000, self._tick)
+        GLib.timeout_add_seconds(3, self._privacy_poll)
+        GLib.timeout_add(60, self._pointer_poll)
+        self._in_since = None
+        self._out_since = None
+        self.pomo = None              # {'phase': 'work'|'break', 'n': cycles done}
+        self._watch_folders()
+        self._clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        self._clip.connect('owner-change', self._clip_changed)
+        self._retarget()
+
+    # ------------------------------------------------------------ smart hover: open from any direction
+    def _pointer_poll(self):
+        px, py = pointer()
+        # nothing to decide while the pointer is still and no hover/close timer is running
+        if (px, py) == getattr(self, '_last_ptr', None) and self._in_since is None and self._out_since is None:
+            return True
+        self._last_ptr = (px, py)
+        wx, wy = self.get_position()
+        x, y, w, h = self._box()
+        s = self.s
+        inside = (wx + (x - EAR) * s) <= px <= (wx + (x + w + EAR) * s) and wy <= py <= (wy + (h + 2) * s)
+        now = time.monotonic()
+        if inside:
+            self._out_since = None
+            if self._close_src:
+                GLib.source_remove(self._close_src); self._close_src = None
+            if not self.hover and not self.opened:
+                if self._in_since is None:
+                    self._in_since = now
+                elif now - self._in_since > 0.09:
+                    self.hover = True
+                    self._retarget()
+                    w_ = self.get_window()
+                    if w_:
+                        w_.raise_()
+        else:
+            self._in_since = None
+            if (self.hover or self.opened) and not self._dragging and not getattr(self.shell, '_popup_open', False):
+                if self._out_since is None:
+                    self._out_since = now
+                elif now - self._out_since > (0.45 if self.opened else 0.18):
+                    self._out_since = None
+                    self.hover = False
+                    self.opened = False
+                    self._retarget()
+        return True
+
+    # ------------------------------------------------------------ smart: mic / camera in use (macOS dots)
+    def _privacy_poll(self):
+        def work():
+            apps = []
+            for block in run(['pactl', 'list', 'source-outputs']).split('Source Output #')[1:]:
+                m = re.search(r'application\.name = "([^"]+)"', block)
+                if 'corked: yes' in block.lower():
+                    continue
+                apps.append(m.group(1) if m else 'An app')
+            cam = False
+            try:
+                me = os.getuid()
+                for pid in os.listdir('/proc'):
+                    if not pid.isdigit():
+                        continue
+                    try:
+                        if os.stat('/proc/' + pid).st_uid != me:
+                            continue
+                        for fd in os.listdir(f'/proc/{pid}/fd'):
+                            if os.readlink(f'/proc/{pid}/fd/{fd}').startswith('/dev/video'):
+                                cam = True
+                                break
+                    except Exception:
+                        continue
+                    if cam:
+                        break
+            except Exception:
+                pass
+            GLib.idle_add(self._privacy_set, apps, cam)
+        threading.Thread(target=work, daemon=True).start()
+        return True
+
+    def _privacy_set(self, apps, cam):
+        mic = bool(apps)
+        if (mic and not self.mic_on) or (cam and not self.cam_on):
+            self.mic_apps = apps
+            self.toast = {'kind': 'privacy', 'until': time.monotonic() + 3.0, 'mic': mic, 'cam': cam,
+                          'who': ', '.join(sorted(set(apps)))[:40] if apps else ''}
+        changed = (mic, cam) != (self.mic_on, self.cam_on)
+        self.mic_on, self.cam_on = mic, cam
+        self._retarget()
+        if changed:
+            self.queue_draw()
+        return False
+
+    def _privacy_dots(self, cr, x, w, h, a):
+        dx = x + w - 14
+        if self.cam_on:
+            cr.set_source_rgba(0.19, 0.84, 0.35, a); cr.arc(dx, h / 2, 3.2, 0, 2 * math.pi); cr.fill(); dx -= 10
+        if self.mic_on:
+            cr.set_source_rgba(1.0, 0.62, 0.04, a); cr.arc(dx, h / 2, 3.2, 0, 2 * math.pi); cr.fill()
+
+    # ------------------------------------------------------------ smart: finished downloads + new screenshots
+    def _watch_folders(self):
+        dirs = []
+        for name in (GLib.UserDirectory.DIRECTORY_DOWNLOAD, GLib.UserDirectory.DIRECTORY_PICTURES):
+            d = GLib.get_user_special_dir(name)
+            if d:
+                dirs.append(d)
+                if name == GLib.UserDirectory.DIRECTORY_PICTURES:
+                    dirs.append(os.path.join(d, 'Screenshots'))
+        for d in dirs:
+            if os.path.isdir(d):
+                try:
+                    mon = Gio.File.new_for_path(d).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
+                    mon.connect('changed', self._dir_changed)
+                    self._monitors.append(mon)
+                except Exception:
+                    pass
+
+    PARTIAL = ('.part', '.crdownload', '.tmp', '.download', '.partial', '~')
+
+    def _dir_changed(self, mon, f, other, ev):
+        if ev in (Gio.FileMonitorEvent.MOVED_IN, Gio.FileMonitorEvent.RENAMED) and other is not None and ev == Gio.FileMonitorEvent.RENAMED:
+            f = other
+        if ev not in (Gio.FileMonitorEvent.CHANGES_DONE_HINT, Gio.FileMonitorEvent.MOVED_IN, Gio.FileMonitorEvent.RENAMED):
+            return
+        path = f.get_path()
+        if not path or os.path.basename(path).startswith('.') or path.endswith(self.PARTIAL) or path in self._file_seen:
+            return
+        GLib.timeout_add(1200, lambda: (self._file_ready(path), False)[1])
+
+    def _file_ready(self, path):
+        if path in self._file_seen or not os.path.isfile(path) or path.endswith(self.PARTIAL):
+            return
+        if time.time() - os.path.getmtime(path) > 30:
+            return
+        self._file_seen.add(path)
+        name = os.path.basename(path)
+        shot = name.lower().startswith(('screenshot', 'screen shot'))
+        thumb = None
+        try:
+            if name.lower().endswith(('.png', '.jpg', '.jpeg', '.webp', '.gif')):
+                thumb = GdkPixbuf.Pixbuf.new_from_file_at_size(path, 80, 80)
+        except Exception:
+            pass
+        uri = Gio.File.new_for_path(path).get_uri()
+        if uri not in self.shelf:
+            self.shelf.append(uri)
+            self.shelf = self.shelf[-12:]
+            self._save_shelf()
+        self.toast = {'kind': 'file', 'until': time.monotonic() + 4.0, 'name': name, 'path': path,
+                      'thumb': thumb, 'shot': shot}
+        self._retarget()
+
+    # ------------------------------------------------------------ smart: clipboard history (memory only)
+    def _clip_changed(self, clip, ev):
+        clip.request_text(self._clip_text)
+
+    def _clip_text(self, clip, txt):
+        if not txt or not txt.strip() or len(txt) > 20000:
+            return
+        if txt in self.clips:
+            self.clips.remove(txt)
+        self.clips.insert(0, txt)
+        del self.clips[15:]
+
+    # ------------------------------------------------------------ geometry
+    def place(self):
+        geo, _ = primary_geometry()
+        self.move(geo.x + (geo.width - self.WW) // 2, geo.y)
+
+    def _box(self):
+        w, h = self.w.v, self.h.v
+        x = (self.MAXW + 2 * EAR + 4 - w) / 2
+        return x, 0, w, h
+
+    def _apply_shape(self):
+        win = self.get_window()
+        if not win:
+            return
+        x, y, w, h = self._box()
+        s = self.s
+        rect = cairo.RectangleInt(int((x - EAR) * s), 0, int((w + 2 * EAR) * s) + 2, int(h * s) + 2)
+        reg = cairo.Region(rect)
+        win.shape_combine_region(reg, 0, 0)
+        self.input_shape_combine_region(reg)
+
+    # ------------------------------------------------------------ state machine
+    def _target(self):
+        m = self.shell.media
+        if self.opened:
+            return 'open', 520, 196, 30
+        if self.hover:
+            return 'peek', 430, 96, 26
+        now = time.monotonic()
+        if self.hud and self.hud['until'] > now:
+            return 'hud', 330, 38, 19
+        if self.toast and self.toast['until'] > now:
+            if self.toast.get('kind') == 'file':
+                return 'toast', 400, 70, 28
+            return 'toast', 380, 58, 26
+        if self.timer_end:
+            return 'live', 290 if self.pomo else 270, 28, 10
+        nr = self.shell.reminders.next() if getattr(self.shell, 'reminders', None) else None
+        if nr and 0 < nr['when'] - time.time() <= 15 * 60:
+            return 'live', 300, 28, 10
+        if m.active and m.status == 'Playing':
+            return 'live', 290, 28, 10
+        if self.mic_on or self.cam_on:
+            return 'idle', 150, 22, 9
+        return 'idle', 124, 22, 9
+
+    def _retarget(self):
+        mode, w, h, r = self._target()
+        changed = mode != self.mode or (w, h, r) != (self.w.target, self.h.target, self.r.target)
+        if mode != self.mode:
+            self.mode = mode
+            self.content.snap(0.0)
+            self.content.set(1.0)
+        self.w.set(w); self.h.set(h); self.r.set(r)
+        if changed:
+            self._animate()
+
+    def _animate(self):
+        if not self._anim_src:
+            self._last = time.monotonic()
+            self._anim_src = GLib.timeout_add(16, self._frame)
+
+    def _frame(self):
+        now = time.monotonic()
+        dt = min(0.05, now - self._last)
+        self._last = now
+        moving = False
+        for sp in (self.w, self.h, self.r, self.content):
+            moving |= sp.step(dt)
+        self.wave += dt * 7
+        self._apply_shape()
+        self.queue_draw()
+        continuous = (self.mode in ('live', 'peek', 'open') and self.shell.media.status == 'Playing') or \
+            (self.toast and self.toast.get('kind') == 'timerdone' and self.toast['until'] > now)
+        if moving or continuous:
+            return True
+        self._anim_src = None
+        return False
+
+    def _tick(self):
+        now = time.monotonic()
+        if self.timer_end and now >= self.timer_end and self.pomo:
+            if self.pomo['phase'] == 'work':
+                self.pomo['n'] += 1
+                self.pomo['phase'] = 'break'
+                self._dnd(False)
+                self.timer_start(15 * 60 if self.pomo['n'] % 4 == 0 else 5 * 60)
+                self.toast = {'kind': 'pomo', 'until': now + 4, 'text': 'Break time', 'sub': f'{self.pomo["n"]} focus session{"s" if self.pomo["n"] != 1 else ""} done'}
+            else:
+                self.pomo['phase'] = 'work'
+                self._dnd(True)
+                self.timer_start(25 * 60)
+                self.toast = {'kind': 'pomo', 'until': now + 4, 'text': 'Back to focus', 'sub': 'Do Not Disturb is on'}
+            spawn(['notify-send', '-i', 'alarm-symbolic', self.toast['text'], self.toast['sub']])
+        elif self.timer_end and now >= self.timer_end:
+            self.timer_end = None
+            self.timer_left = 0
+            self.notify('timerdone')
+            spawn(['notify-send', '-i', 'alarm-symbolic', 'Timer finished', 'Your timer is done.'])
+            if shutil.which('canberra-gtk-play'):
+                spawn(['canberra-gtk-play', '-i', 'complete'])
+        if (self.hud and self.hud['until'] <= now) or (self.toast and self.toast['until'] <= now):
+            if self.hud and self.hud['until'] <= now:
+                self.hud = None
+            if self.toast and self.toast['until'] <= now:
+                self.toast = None
+        self._retarget()
+        if self.mode != 'idle':          # idle notch is static: no need to repaint every second
+            self.queue_draw()
+        return True
+
+    # ------------------------------------------------------------ events from services
+    def notify(self, kind):
+        now = time.monotonic()
+        if kind in ('volume', 'brightness'):
+            self.hud = {'kind': kind, 'until': now + 1.6}
+        elif kind == 'track':
+            m = self.shell.media
+            if m.active and not self.opened:
+                self.toast = {'kind': 'track', 'until': now + 3.0}
+        elif kind in ('plugged', 'unplugged', 'lowbattery', 'timerdone', 'lowpower-on', 'lowpower-off'):
+            self.toast = {'kind': kind, 'until': now + (6.0 if kind == 'timerdone' else 3.0)}
+        self._retarget()
+        self.queue_draw()
+
+    # ------------------------------------------------------------ input
+    def _enter(self, _w, ev):
+        if self._close_src:
+            GLib.source_remove(self._close_src); self._close_src = None
+        if not self.hover and not self._hover_src:
+            self._hover_src = GLib.timeout_add(110, self._do_hover)
+
+    def _do_hover(self):
+        self._hover_src = None
+        self.hover = True
+        self._retarget()
+        return False
+
+    def _leave(self, _w, ev):
+        if ev.detail == Gdk.NotifyType.INFERIOR or self._dragging:
+            return
+        if self._hover_src:
+            GLib.source_remove(self._hover_src); self._hover_src = None
+        self._schedule_close(450 if self.opened else 160)
+
+    def _schedule_close(self, ms):
+        if self._close_src:
+            GLib.source_remove(self._close_src)
+        self._close_src = GLib.timeout_add(ms, self._close)
+
+    def _close(self):
+        self._close_src = None
+        self.hover = False
+        self.opened = False
+        self._retarget()
+        return False
+
+    def _motion(self, _w, ev):
+        self._hover_xy = (ev.x / self.s, ev.y / self.s)
+        if self._press_item is not None and (ev.state & Gdk.ModifierType.BUTTON1_MASK):
+            px, py = self._press_xy
+            if abs(ev.x - px) + abs(ev.y - py) > 8 and not self._dragging:
+                self._dragging = self._press_item
+                tl = Gtk.TargetList.new([Gtk.TargetEntry.new('text/uri-list', 0, 0)])
+                ctx = self.drag_begin_with_coordinates(tl, Gdk.DragAction.COPY | Gdk.DragAction.MOVE, 1, ev, -1, -1)
+                pb = load_icon(self._icon_for(self._dragging), 48)
+                if ctx and pb:
+                    Gtk.drag_set_icon_pixbuf(ctx, pb, 24, 24)
+                self._press_item = None
+        if self.mode in ('open', 'peek'):
+            self.queue_draw()
+
+    def _hit(self, ev):
+        x, y = ev.x / self.s, ev.y / self.s
+        for hx, hy, hw, hh, cb, *extra in reversed(self.hot):
+            if hx <= x <= hx + hw and hy <= y <= hy + hh:
+                return cb, extra, x, y
+        return None, None, x, y
+
+    def _press(self, _w, ev):
+        if ev.button == 3:
+            self.shell.context_menu(ev)
+            return True
+        if ev.button != 1:
+            return False
+        cb, extra, x, y = self._hit(ev)
+        self._press_xy = (ev.x, ev.y)
+        if extra and extra[0] == 'shelf':
+            self._press_item = extra[1]
+            self._press_cb = cb
+            return True
+        if cb:
+            cb(x, y)
+            self.queue_draw()
+            return True
+        if not self.opened:
+            self.opened = True
+            self._retarget()
+        return True
+
+    def _release(self, _w, ev):
+        if self._press_item is not None and not self._dragging:
+            self._press_cb(0, 0)
+        self._press_item = None
+        return True
+
+    def _scroll(self, _w, ev):
+        # scroll on the island = volume (like a media key)
+        d = 0
+        if ev.direction == Gdk.ScrollDirection.UP:
+            d = 0.05
+        elif ev.direction == Gdk.ScrollDirection.DOWN:
+            d = -0.05
+        elif ev.direction == Gdk.ScrollDirection.SMOOTH:
+            d = -ev.delta_y * 0.05
+        if d:
+            v = self.shell.volume
+            v.set(v.level + d)
+            self.notify('volume')
+        return True
+
+    # ------------------------------------------------------------ shelf
+    def _load_shelf(self):
+        try:
+            items = json.load(open(SHELF_FILE))
+            return [u for u in items if Gio.File.new_for_uri(u).query_exists(None)]
+        except Exception:
+            return []
+
+    def _save_shelf(self):
+        try:
+            os.makedirs(CONF_DIR, exist_ok=True)
+            json.dump(self.shelf, open(SHELF_FILE, 'w'))
+        except Exception:
+            pass
+
+    def _drag_motion(self, w, ctx, x, y, t):
+        if not self.opened or self.tab != 'shelf':
+            self.opened = True
+            self.tab = 'shelf'
+            self._retarget()
+        if self._close_src:
+            GLib.source_remove(self._close_src); self._close_src = None
+        Gdk.drag_status(ctx, Gdk.DragAction.COPY, t)
+        return True
+
+    def _drop(self, w, ctx, x, y, data, info, t):
+        for u in data.get_uris() or []:
+            if self._dragging and u == self._dragging:
+                continue
+            if u not in self.shelf:
+                self.shelf.append(u)
+        self.shelf = self.shelf[-12:]
+        self._save_shelf()
+        self.queue_draw()
+
+    def _drag_get(self, w, ctx, data, info, t):
+        if self._dragging:
+            data.set_uris([self._dragging])
+
+    def _icon_for(self, uri):
+        try:
+            f = Gio.File.new_for_uri(uri)
+            inf = f.query_info('standard::icon', Gio.FileQueryInfoFlags.NONE, None)
+            return inf.get_icon()
+        except Exception:
+            return 'text-x-generic'
+
+    # ------------------------------------------------------------ timer
+    def timer_start(self, secs=None):
+        if secs:
+            self.timer_total = secs
+            self.timer_left = secs
+        if not self.timer_left:
+            self.timer_left = self.timer_total
+        self.timer_end = time.monotonic() + self.timer_left
+
+    def timer_pause(self):
+        if self.timer_end:
+            self.timer_left = max(0, self.timer_end - time.monotonic())
+            self.timer_end = None
+
+    def timer_reset(self):
+        self.timer_end = None
+        self.timer_left = 0
+        if self.pomo:
+            self.pomo = None
+            self._dnd(False)
+
+    def pomo_start(self):
+        self.pomo = {'phase': 'work', 'n': 0}
+        self._dnd(True)
+        self.timer_start(25 * 60)
+        self._retarget()
+
+    def _dnd(self, on):
+        v = 'true' if on else 'false'
+        if subprocess.call(['xfconf-query', '-c', 'xfce4-notifyd', '-p', '/do-not-disturb', '-s', v], stderr=subprocess.DEVNULL) != 0:
+            spawn(['xfconf-query', '-c', 'xfce4-notifyd', '-p', '/do-not-disturb', '-n', '-t', 'bool', '-s', v])
+
+    def timer_remaining(self):
+        if self.timer_end:
+            return max(0, self.timer_end - time.monotonic())
+        return self.timer_left or self.timer_total
+
+    # ------------------------------------------------------------ drawing
+    def _draw(self, _w, cr):
+        clear(cr)
+        cr.scale(self.s, self.s)
+        self.hot = []
+        x, y, w, h = self._box()
+        r = self.r.v
+        tint = self.shell.media.tint if self.shell.media.active else RED
+        # body
+        rrect(cr, x, y - r, w, h + r, r)
+        cr.set_source_rgba(0, 0, 0, 1)
+        cr.fill()
+        # subtle inner glow on bigger states
+        big = max(0, min(1, (h - 34) / 60))
+        if big > 0:
+            g = cairo.LinearGradient(0, h - 40, 0, h)
+            g.add_color_stop_rgba(0, *tint, 0)
+            g.add_color_stop_rgba(1, *tint, 0.10 * big)
+            rrect(cr, x, y - r, w, h + r, r)
+            cr.set_source(g)
+            cr.fill()
+        a = max(0.0, min(1.0, self.content.v))
+        # only draw content once the shape is close to its target size
+        sizeok = 1 - min(1, abs(self.w.v - self.w.target) / 60 + abs(self.h.v - self.h.target) / 30)
+        a *= max(0.0, sizeok)
+        if a <= 0.02:
+            return
+        cr.save()
+        rrect(cr, x, y, w, h, r)
+        cr.clip()
+        getattr(self, 'draw_' + self.mode)(cr, x, y, w, h, a, tint)
+        cr.restore()
+
+    def _bars(self, cr, x, y, n, height, color, a, playing=True):
+        for i in range(n):
+            if playing:
+                amp = 0.25 + 0.75 * abs(math.sin(self.wave * (0.9 + i * 0.37) + i * 1.7)) * \
+                    (0.6 + 0.4 * abs(math.sin(self.wave * 0.31 + i)))
+            else:
+                amp = 0.18
+            bh = max(2.5, height * amp)
+            rrect(cr, x + i * 5, y + (height - bh) / 2, 3, bh, 1.5)
+            cr.set_source_rgba(*color, a)
+            cr.fill()
+
+    def draw_idle(self, cr, x, y, w, h, a, tint):
+        # just the camera, like the real notch
+        cr.set_source_rgba(0.07, 0.07, 0.11, a)
+        cr.arc(x + w / 2, h / 2, 2.8, 0, 2 * math.pi)
+        cr.fill()
+        cr.set_source_rgba(0.16, 0.18, 0.32, a * 0.8)
+        cr.arc(x + w / 2 - 0.8, h / 2 - 0.8, 1.2, 0, 2 * math.pi)
+        cr.fill()
+        self._privacy_dots(cr, x, w, h, a)
+
+    def draw_live(self, cr, x, y, w, h, a, tint):
+        m = self.shell.media
+        nr = self.shell.reminders.next() if getattr(self.shell, 'reminders', None) else None
+        if not self.timer_end and nr and 0 < nr['when'] - time.time() <= 15 * 60 and not (m.active and m.status == 'Playing'):
+            glyph(cr, 'bell', x + 22, h / 2, 7, RED_HI, a)
+            text(cr, nr['title'], x + 36, (h - 16) / 2, 9.5, TXT, 'Bold', a, width=w - 120)
+            left = int(nr['when'] - time.time())
+            text(cr, f'in {left // 60 + 1} min', x + w - 16, (h - 16) / 2, 9.5, RED_HI, 'Bold', a, 'right')
+            return
+        if self.timer_end and self.pomo:
+            rem = self.timer_remaining()
+            lab = 'Focus' if self.pomo['phase'] == 'work' else 'Break'
+            col = RED_HI if self.pomo['phase'] == 'work' else GREEN
+            text(cr, lab, x + 18, (h - 16) / 2, 9.5, col, 'Bold', a)
+            text(cr, f'{int(rem // 60)}:{int(rem % 60):02d}', x + w - 16, (h - 17) / 2, 10.5, col, 'Bold', a, 'right')
+            self._privacy_dots(cr, x - 60, w, h, a)
+            return
+        if m.active and m.status == 'Playing':
+            art_square(cr, m.art, x + 12, (h - 18) / 2, 18, 5)
+        if self.timer_end:
+            rem = self.timer_remaining()
+            glyph(cr, 'timer', x + w - (92 if m.active and m.status == 'Playing' else 70), h / 2, 8, RED, a)
+            text(cr, f'{int(rem // 60)}:{int(rem % 60):02d}', x + w - 16, (h - 17) / 2, 10.5, RED_HI, 'Bold', a, 'right')
+            if m.active and m.status == 'Playing':
+                self._bars(cr, x + w - 140, (h - 16) / 2, 5, 16, tint, a)
+        else:
+            self._bars(cr, x + w - 40 - (20 if (self.mic_on or self.cam_on) else 0), (h - 14) / 2, 5, 14, tint, a)
+        self._privacy_dots(cr, x, w, h, a)
+
+    def draw_hud(self, cr, x, y, w, h, a, tint):
+        kind = self.hud['kind'] if self.hud else 'volume'
+        if kind == 'volume':
+            v = self.shell.volume
+            lvl, icon = (0 if v.muted else v.level), ('mute' if v.muted or v.level == 0 else 'speaker')
+        else:
+            lvl, icon = (self.shell.brightness.level or 0), 'sun'
+        glyph(cr, icon, x + 26, h / 2, 9, TXT, a)
+        bx, bw = x + 48, w - 110
+        rrect(cr, bx, h / 2 - 3, bw, 6, 3); cr.set_source_rgba(1, 1, 1, 0.16 * a); cr.fill()
+        rrect(cr, bx, h / 2 - 3, max(6, bw * min(1, lvl)), 6, 3); cr.set_source_rgba(*RED, a); cr.fill()
+        text(cr, f'{round(lvl * 100)}%', x + w - 20, (h - 16) / 2, 10, TXT, 'Bold', a, 'right')
+
+    def draw_toast(self, cr, x, y, w, h, a, tint):
+        k = self.toast['kind'] if self.toast else ''
+        b = self.shell.battery
+        if k == 'track':
+            m = self.shell.media
+            art_square(cr, m.art, x + 14, 10, 38, 10)
+            text(cr, m.title, x + 62, 10, 11, TXT, 'Bold', a, width=w - 130)
+            text(cr, m.artist, x + 62, 29, 9.5, TXT_DIM, 'Regular', a, width=w - 130)
+            self._bars(cr, x + w - 44, 20, 5, 18, tint, a)
+        elif k in ('plugged', 'unplugged', 'lowbattery'):
+            col = GREEN if k == 'plugged' else (RED if k == 'lowbattery' else TXT)
+            label = {'plugged': 'Charging', 'unplugged': 'On battery', 'lowbattery': 'Battery low'}[k]
+            glyph(cr, 'bolt', x + 30, h / 2, 13, col, a)
+            text(cr, label, x + 54, (h - 20) / 2, 12, TXT, 'Bold', a)
+            lvl = b.level or 0
+            bx, by = x + w - 86, h / 2 - 9
+            rrect(cr, bx, by, 44, 18, 5); cr.set_source_rgba(1, 1, 1, 0.35 * a); cr.set_line_width(1.4); cr.stroke()
+            rrect(cr, bx + 46, by + 5, 3, 8, 1.5); cr.fill()
+            rrect(cr, bx + 3, by + 3, max(3, 38 * lvl), 12, 3); cr.set_source_rgba(*col, a); cr.fill()
+            text(cr, f'{round(lvl * 100)}%', x + w - 92, (h - 18) / 2, 10.5, col, 'Bold', a, 'right')
+        elif k in ('lowpower-on', 'lowpower-off'):
+            on = k == 'lowpower-on'
+            col = (1.0, 0.8, 0.1) if on else GREEN
+            glyph(cr, 'bolt', x + 30, h / 2, 13, col, a)
+            text(cr, 'Low Power Mode ' + ('on' if on else 'off'), x + 54, 10, 11.5, TXT, 'Bold', a)
+            text(cr, 'screen dimmed to save battery' if on else 'brightness restored', x + 54, 30, 9.5, TXT_DIM, 'Regular', a)
+        elif k == 'reminder':
+            glyph(cr, 'bell', x + 30, h / 2, 12, RED_HI, a * (0.6 + 0.4 * abs(math.sin(time.time() * 6))))
+            text(cr, self.toast.get('title', 'Reminder'), x + 56, 10, 11.5, TXT, 'Bold', a, width=w - 160)
+            text(cr, 'Reminder', x + 56, 30, 9.5, TXT_DIM, 'Regular', a)
+            bx = x + w - 84
+            rrect(cr, bx, 15, 66, 28, 14); cr.set_source_rgba(*RED, a); cr.fill()
+            text(cr, 'Done', bx + 33, 21, 10, (1, 1, 1), 'Bold', a, 'center')
+            self.hot.append((bx, 15, 66, 28, lambda *_: self._dismiss_toast()))
+        elif k in ('bt-connected', 'bt-disconnected', 'bt-low'):
+            name, batt, icon = self.toast.get('dev', ('Device', None, 'bluetooth'))
+            pb = load_icon(icon if Gtk.IconTheme.get_default().has_icon(icon) else 'bluetooth', 32)
+            if pb:
+                Gdk.cairo_set_source_pixbuf(cr, pb, x + 16, (h - 32) / 2); cr.paint_with_alpha(a)
+            text(cr, name, x + 58, 10, 11.5, TXT, 'Bold', a, width=w - 170)
+            sub = {'bt-connected': 'Connected', 'bt-disconnected': 'Disconnected', 'bt-low': 'Battery low'}[k]
+            text(cr, sub, x + 58, 30, 9.5, TXT_DIM, 'Regular', a)
+            if batt is not None:
+                col = RED if batt <= 15 else (GREEN if batt > 50 else (1.0, 0.8, 0.1))
+                cx_, cy_ = x + w - 38, h / 2
+                cr.set_line_width(3.5); cr.new_path(); cr.set_source_rgba(1, 1, 1, 0.15 * a); cr.arc(cx_, cy_, 15, 0, 2 * math.pi); cr.stroke()
+                cr.new_path(); cr.set_source_rgba(*col, a); cr.arc(cx_, cy_, 15, -math.pi / 2, -math.pi / 2 + 2 * math.pi * batt / 100); cr.stroke()
+                text(cr, f'{batt}', cx_, cy_ - 8, 9, TXT, 'Bold', a, 'center')
+        elif k == 'pomo':
+            glyph(cr, 'timer', x + 30, h / 2, 13, RED_HI, a)
+            text(cr, self.toast.get('text', ''), x + 56, 10, 11.5, TXT, 'Bold', a)
+            text(cr, self.toast.get('sub', ''), x + 56, 30, 9.5, TXT_DIM, 'Regular', a)
+        elif k == 'privacy':
+            t = self.toast
+            if t.get('cam'):
+                cr.set_source_rgba(0.19, 0.84, 0.35, a); cr.arc(x + 30, h / 2, 7, 0, 2 * math.pi); cr.fill()
+            if t.get('mic'):
+                cr.set_source_rgba(1.0, 0.62, 0.04, a); cr.arc(x + (44 if t.get('cam') else 30), h / 2, 7, 0, 2 * math.pi); cr.fill()
+            what = 'Camera and microphone' if t.get('cam') and t.get('mic') else ('Camera' if t.get('cam') else 'Microphone')
+            text(cr, f'{what} in use', x + 62, 10, 11.5, TXT, 'Bold', a)
+            text(cr, t.get('who') or 'An app is using it', x + 62, 30, 9.5, TXT_DIM, 'Regular', a, width=w - 90)
+        elif k == 'file':
+            t = self.toast
+            if t.get('thumb'):
+                pb = t['thumb']
+                cr.save(); rrect(cr, x + 14, 10, 50, 50, 10); cr.clip()
+                sc = 50 / min(pb.get_width(), pb.get_height())
+                cr.translate(x + 14, 10); cr.scale(sc, sc); Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0); cr.paint(); cr.restore()
+            else:
+                glyph(cr, 'down', x + 39, 35, 16, RED_HI, a)
+            title = 'Screenshot saved' if t.get('shot') else 'Download finished'
+            text(cr, title, x + 76, 12, 11.5, TXT, 'Bold', a)
+            text(cr, t.get('name', ''), x + 76, 32, 9.5, TXT_DIM, 'Regular', a, width=w - 170)
+            text(cr, 'added to Shelf', x + 76, 48, 8, MUTED, 'Regular', a)
+            bx = x + w - 84
+            rrect(cr, bx, 21, 66, 28, 14); cr.set_source_rgba(1, 1, 1, 0.14 * a); cr.fill()
+            text(cr, 'Open', bx + 33, 27, 10, TXT, 'Bold', a, 'center')
+            self.hot.append((bx, 21, 66, 28, lambda *_, p=t.get('path'): (spawn(['xdg-open', p]), self._dismiss_toast())))
+        elif k == 'timerdone':
+            p = 0.5 + 0.5 * math.sin(time.time() * 8)
+            glyph(cr, 'timer', x + 30, h / 2, 13, RED, a * (0.5 + 0.5 * p))
+            text(cr, 'Timer finished', x + 54, (h - 20) / 2, 12, TXT, 'Bold', a)
+            self.hot.append((x + w - 86, h / 2 - 14, 70, 28, lambda *_: self._dismiss_toast()))
+            rrect(cr, x + w - 86, h / 2 - 14, 70, 28, 14); cr.set_source_rgba(*RED, a); cr.fill()
+            text(cr, 'Stop', x + w - 51, h / 2 - 9, 10, (1, 1, 1), 'Bold', a, 'center')
+
+    def show_toast(self, d, secs=3.5):
+        d['until'] = time.monotonic() + secs
+        self.toast = d
+        self._retarget()
+
+    def _dismiss_toast(self):
+        self.toast = None
+        self._retarget()
+
+    def _controls(self, cr, cx, cy, gap, r, a, big=False):
+        m = self.shell.media
+        for i, (k, cb) in enumerate((('prev', 'Previous'), ('pause' if m.status == 'Playing' else 'play', 'PlayPause'), ('next', 'Next'))):
+            gx = cx + (i - 1) * gap
+            hovered = abs(self._hover_xy[0] - gx) < gap / 2 and abs(self._hover_xy[1] - cy) < r * 1.6
+            if hovered:
+                cr.set_source_rgba(1, 1, 1, 0.12 * a)
+                cr.arc(gx, cy, r * 1.55, 0, 2 * math.pi); cr.fill()
+            glyph(cr, k, gx, cy, r * (1.25 if i == 1 else 1), TXT, a)
+            self.hot.append((gx - gap / 2, cy - r * 1.6, gap, r * 3.2, (lambda *_ , c=cb: m.cmd(c))))
+
+    def _progress(self, cr, x, y, w, a, tint, times=True):
+        m = self.shell.media
+        pos, ln = m.live_position(), m.length
+        frac = pos / ln if ln else 0
+        rrect(cr, x, y, w, 4, 2); cr.set_source_rgba(1, 1, 1, 0.16 * a); cr.fill()
+        rrect(cr, x, y, max(4, w * frac), 4, 2); cr.set_source_rgba(*tint, a); cr.fill()
+        self.hot.append((x, y - 7, w, 18, lambda px, py: m.seek_to(max(0, min(1, (px - x) / w)))))
+        if times:
+            fmt = lambda s: f'{int(s // 60)}:{int(s % 60):02d}'
+            text(cr, fmt(pos), x, y + 8, 8, MUTED, 'Regular', a)
+            if ln:
+                text(cr, '-' + fmt(max(0, ln - pos)), x + w, y + 8, 8, MUTED, 'Regular', a, 'right')
+
+    def _info_line(self, cr, x, y, a, align='left', right=None):
+        """weather · battery line"""
+        parts = []
+        wt = self.shell.weather
+        if wt and wt.temp:
+            parts.append(f'{wt.icon} {wt.temp}')
+        b = self.shell.battery
+        if b.level is not None:
+            parts.append(f'{"⚡" if b.charging else "▮"} {round(b.level * 100)}%')
+        s = '   '.join(parts)
+        text(cr, s, right if right else x, y, 9, TXT_DIM, 'Regular', a, align)
+
+    def draw_peek(self, cr, x, y, w, h, a, tint):
+        m = self.shell.media
+        if m.active:
+            art_square(cr, m.art, x + 18, 16, 64, 14)
+            text(cr, m.title, x + 96, 18, 11.5, TXT, 'Bold', a, width=w - 230)
+            text(cr, m.artist or m.album, x + 96, 38, 9.5, TXT_DIM, 'Regular', a, width=w - 230)
+            self._bars(cr, x + w - 44, 18, 5, 16, tint, a, m.status == 'Playing')
+            self._progress(cr, x + 96, 66, w - 230, a, tint, times=False)
+            self._controls(cr, x + w - 72, 62, 30, 8, a)
+        else:
+            now = datetime.now()
+            text(cr, now.strftime('%H:%M' if self.shell.conf.get('clock_24h', True) else '%I:%M %p'), x + 24, 14, 26, TXT, 'Light', a)
+            text(cr, now.strftime('%A, %d %B'), x + 24, 58, 10, TXT_DIM, 'Regular', a)
+            self._info_line(cr, x, 22, a, 'right', right=x + w - 24)
+            text(cr, 'click to open · drop files to shelve', x + w - 24, 58, 8.5, MUTED, 'Regular', a, 'right')
+
+    def draw_open(self, cr, x, y, w, h, a, tint):
+        # tabs
+        tabs = (('media', 'music'), ('shelf', 'tray'), ('timer', 'timer'), ('remind', 'bell'), ('notes', 'note'), ('clip', 'clip'))
+        for i, (name, ic) in enumerate(tabs):
+            tx = x + 22 + i * 38
+            if self.tab == name:
+                rrect(cr, tx - 4, 10, 34, 26, 13); cr.set_source_rgba(*RED, 0.9 * a); cr.fill()
+            glyph(cr, ic, tx + 13, 23, 8, TXT, a)
+            if name == 'shelf' and self.shelf:
+                cr.set_source_rgba(*RED_HI, a); cr.arc(tx + 25, 14, 4, 0, 2 * math.pi); cr.fill()
+            self.hot.append((tx - 4, 10, 34, 26, (lambda *_, n=name: setattr(self, 'tab', n))))
+        self._info_line(cr, x, 16, a, 'right', right=x + w - 24)
+        getattr(self, 'tab_' + self.tab)(cr, x, 44, w, h - 44, a, tint)
+
+    def _spotify_card(self, cr, x, y, w, a):
+        """Shown on the media tab when nothing plays: one tap to start Spotify (app or web player)."""
+        app = app_info('spotify.desktop') or app_info('com.spotify.Client.desktop') or app_info('spotify_spotify.desktop')
+        green = (0.11, 0.84, 0.38)
+        bx, by, bw, bh = x + w - 250, y + 74, 226, 40
+        rrect(cr, bx, by, bw, bh, 20); cr.set_source_rgba(*green, 0.95 * a); cr.fill()
+        glyph(cr, 'spotify', bx + 22, by + bh / 2, 10, (0, 0, 0), a)
+        text(cr, 'Open Spotify' if app else 'Play on Spotify Web', bx + 40, by + 11, 10.5, (0, 0, 0), 'Bold', a)
+
+        def go(*_):
+            if app:
+                app.launch([], Gdk.Display.get_default().get_app_launch_context())
+            else:
+                spawn(['xdg-open', 'https://open.spotify.com'])
+        self.hot.append((bx, by, bw, bh, go))
+        if not app:
+            text(cr, 'Get the Spotify app', bx + bw / 2, by + bh + 6, 8.5, MUTED, 'Regular', a, 'center')
+            self.hot.append((bx, by + bh + 2, bw, 18, lambda *_: spawn(['mintinstall']) if shutil.which('mintinstall') else spawn(['xdg-open', 'https://www.spotify.com/download/linux/'])))
+
+    def tab_media(self, cr, x, y, w, h, a, tint):
+        m = self.shell.media
+        if not m.active:
+            self._spotify_card(cr, x, y + 14, w, a)
+            now = datetime.now()
+            text(cr, now.strftime('%H:%M'), x + 24, y + 6, 40, TXT, 'Thin', a)
+            text(cr, now.strftime('%A, %d %B %Y'), x + 26, y + 64, 10, TXT_DIM, 'Regular', a)
+            text(cr, self.shell.conf.get('tagline', '').upper(), x + 26, y + 84, 8, RED, 'Bold', a, spacing=4)
+            # week strip
+            start = now - timedelta(days=now.weekday())
+            for i in range(7):
+                d = start + timedelta(days=i)
+                cx = x + w - 250 + i * 34
+                today = d.date() == now.date()
+                if today:
+                    rrect(cr, cx - 15, y + 8, 30, 54, 15); cr.set_source_rgba(*RED, a); cr.fill()
+                text(cr, d.strftime('%a')[0], cx, y + 14, 8.5, TXT if today else MUTED, 'Bold', a, 'center')
+                text(cr, str(d.day), cx, y + 34, 11, TXT if today else TXT_DIM, 'Bold' if today else 'Regular', a, 'center')
+            return
+        art_square(cr, m.art, x + 22, y + 4, 112, 18)
+        text(cr, m.title, x + 152, y + 8, 14, TXT, 'Bold', a, width=w - 200)
+        text(cr, m.artist, x + 152, y + 32, 10.5, TXT_DIM, 'Regular', a, width=w - 200)
+        text(cr, m.album, x + 152, y + 50, 8.5, MUTED, 'Regular', a, width=w - 200)
+        self._bars(cr, x + w - 46, y + 10, 5, 18, tint, a, m.status == 'Playing')
+        self._progress(cr, x + 152, y + 74, w - 180, a, tint)
+        self._controls(cr, x + 152 + (w - 180) / 2, y + 116, 46, 10, a)
+        if m.is_spotify:
+            glyph(cr, 'spotify', x + 152 + 8, y + 116, 8, (0.11, 0.84, 0.38), a)
+            self.hot.append((x + 150, y + 106, 20, 20, lambda *_: m.raise_player()))
+        for gx, kind, on, cb in ((x + 152 + 34, 'shuffle', bool(getattr(m, 'shuffle', False)), m.toggle_shuffle),
+                                 (x + 152 + 58, 'repeat', (getattr(m, 'loop', 'None') or 'None') != 'None', m.cycle_loop)):
+            if getattr(m, kind if kind == 'shuffle' else 'loop', None) is None:
+                continue
+            glyph(cr, kind, gx, y + 116, 7, (0.11, 0.84, 0.38) if on else MUTED, a)
+            self.hot.append((gx - 10, y + 106, 20, 20, lambda *_, c=cb: c()))
+        # volume mini slider
+        v = self.shell.volume
+        vx, vw, vy = x + w - 112, 80, y + 114
+        glyph(cr, 'mute' if v.muted else 'speaker', vx - 12, vy + 2, 6, MUTED, a)
+        rrect(cr, vx, vy, vw, 4, 2); cr.set_source_rgba(1, 1, 1, 0.16 * a); cr.fill()
+        rrect(cr, vx, vy, max(4, vw * min(1, v.level)), 4, 2); cr.set_source_rgba(1, 1, 1, 0.8 * a); cr.fill()
+        self.hot.append((vx, vy - 8, vw, 20, lambda px, py: (v.set((px - vx) / vw), self.queue_draw())))
+
+    def tab_shelf(self, cr, x, y, w, h, a, tint):
+        if not self.shelf:
+            rrect(cr, x + 22, y + 6, w - 44, h - 20, 18)
+            cr.set_dash([6, 5]); cr.set_line_width(1.4); cr.set_source_rgba(*RED, 0.7 * a); cr.stroke(); cr.set_dash([])
+            glyph(cr, 'tray', x + w / 2, y + h / 2 - 14, 14, TXT_DIM, a)
+            text(cr, 'Drop files here to keep them handy', x + w / 2, y + h / 2 + 6, 10, TXT_DIM, 'Regular', a, 'center')
+            text(cr, 'drag them back out into any app or folder', x + w / 2, y + h / 2 + 24, 8.5, MUTED, 'Regular', a, 'center')
+            return
+        n = len(self.shelf)
+        cell = 76
+        cols = min(n, int((w - 40) // cell))
+        x0 = x + 22
+        for i, uri in enumerate(self.shelf[-cols:]):
+            cx = x0 + i * cell
+            hovered = cx <= self._hover_xy[0] <= cx + cell - 6 and y <= self._hover_xy[1] <= y + 110
+            if hovered:
+                rrect(cr, cx, y + 2, cell - 6, 108, 14); cr.set_source_rgba(1, 1, 1, 0.08 * a); cr.fill()
+            pb = load_icon(self._icon_for(uri), 48)
+            if pb:
+                Gdk.cairo_set_source_pixbuf(cr, pb, cx + (cell - 6 - 48) / 2, y + 12)
+                cr.paint_with_alpha(a)
+            name = unquote(os.path.basename(urlparse(uri).path)) or uri
+            text(cr, name, cx + 4, y + 66, 8, TXT, 'Regular', a, width=cell - 14)
+            self.hot.append((cx, y + 2, cell - 6, 108, (lambda *_, u=uri: spawn(['xdg-open', u])), 'shelf', uri))
+            if hovered:
+                bx, by = cx + cell - 18, y + 8
+                cr.set_source_rgba(*RED, a); cr.arc(bx, by, 8, 0, 2 * math.pi); cr.fill()
+                glyph(cr, 'x', bx, by, 7, (1, 1, 1), a)
+                self.hot.append((bx - 9, by - 9, 18, 18, (lambda *_, u=uri: self._remove(u))))
+        text(cr, f'{n} item{"s" if n != 1 else ""} · drag out to copy · click to open', x + 22, y + h - 18, 8, MUTED, 'Regular', a)
+        cw, _ = text_size(cr, 'Clear', 8.5, 'Bold')
+        bx = x + w - 30 - cw
+        text(cr, 'Clear', bx, y + h - 19, 8.5, RED_HI, 'Bold', a)
+        self.hot.append((bx - 6, y + h - 24, cw + 12, 20, lambda *_: self._clear()))
+
+    def _remove(self, u):
+        if u in self.shelf:
+            self.shelf.remove(u)
+            self._save_shelf()
+
+    def _clear(self):
+        self.shelf = []
+        self._save_shelf()
+
+    def tab_remind(self, cr, x, y, w, h, a, tint):
+        rs = self.shell.reminders.upcoming()[:4]
+        bx = x + w - 150
+        rrect(cr, bx, y + 4, 128, 28, 14); cr.set_source_rgba(*RED, a); cr.fill()
+        text(cr, '+ New Reminder', bx + 64, y + 10, 9.5, (1, 1, 1), 'Bold', a, 'center')
+        self.hot.append((bx, y + 4, 128, 28, lambda *_: self.shell.new_reminder()))
+        text(cr, 'Reminders', x + 24, y + 8, 12, TXT, 'Bold', a)
+        if not rs:
+            text(cr, 'Nothing scheduled. Try “stretch in 20m” or “call mom at 18:30”.', x + 24, y + 50, 9.5, TXT_DIM, 'Regular', a, width=w - 48)
+            return
+        for i, r in enumerate(rs):
+            ry = y + 40 + i * 26
+            when = datetime.fromtimestamp(r['when'])
+            day = 'Today' if when.date() == datetime.now().date() else ('Tomorrow' if when.date() == (datetime.now() + timedelta(days=1)).date() else when.strftime('%a %d %b'))
+            cr.set_source_rgba(*RED_HI, a); cr.arc(x + 30, ry + 9, 4, 0, 2 * math.pi); cr.fill()
+            text(cr, r['title'], x + 42, ry, 10, TXT, 'Regular', a, width=w - 220)
+            text(cr, f'{day} {when.strftime("%H:%M")}', x + w - 60, ry + 1, 9, MUTED, 'Regular', a, 'right')
+            cr.set_source_rgba(1, 1, 1, 0.12 * a); cr.arc(x + w - 36, ry + 9, 8, 0, 2 * math.pi); cr.fill()
+            glyph(cr, 'x', x + w - 36, ry + 9, 6, TXT_DIM, a)
+            self.hot.append((x + w - 46, ry - 1, 20, 20, (lambda *_, rr=r: self.shell.reminders.remove(rr))))
+
+    def tab_notes(self, cr, x, y, w, h, a, tint):
+        from oor_smart import load_notes
+        txt = load_notes().strip()
+        rrect(cr, x + 22, y + 2, w - 44, h - 14, 14); cr.set_source_rgba(1, 0.92, 0.55, 0.10 * a); cr.fill()
+        if txt:
+            for i, line in enumerate(txt.splitlines()[:5]):
+                text(cr, line, x + 36, y + 12 + i * 19, 10, TXT, 'Bold' if i == 0 else 'Regular', a, width=w - 80)
+        else:
+            text(cr, 'Quick Notes — click to start writing', x + w / 2, y + h / 2 - 16, 10.5, TXT_DIM, 'Regular', a, 'center')
+            text(cr, 'saved automatically', x + w / 2, y + h / 2 + 4, 8.5, MUTED, 'Regular', a, 'center')
+        self.hot.append((x + 22, y + 2, w - 44, h - 14, lambda *_: self.shell.open_notes()))
+
+    def tab_clip(self, cr, x, y, w, h, a, tint):
+        if not self.clips:
+            glyph(cr, 'clip', x + w / 2, y + h / 2 - 14, 14, TXT_DIM, a)
+            text(cr, 'Copy some text and it shows up here', x + w / 2, y + h / 2 + 6, 10, TXT_DIM, 'Regular', a, 'center')
+            text(cr, 'kept in memory only, never saved to disk', x + w / 2, y + h / 2 + 24, 8.5, MUTED, 'Regular', a, 'center')
+            return
+        rows = self.clips[:5]
+        rh = (h - 22) / 5
+        for i, txt in enumerate(rows):
+            ry = y + 2 + i * rh
+            hovered = ry <= self._hover_xy[1] < ry + rh and x + 18 <= self._hover_xy[0] <= x + w - 18
+            if hovered:
+                rrect(cr, x + 18, ry, w - 36, rh - 3, 8); cr.set_source_rgba(1, 1, 1, 0.10 * a); cr.fill()
+            one = ' '.join(txt.split())
+            text(cr, one, x + 28, ry + (rh - 18) / 2, 9.5, TXT if i else (1, 1, 1), 'Bold' if i == 0 else 'Regular', a, width=w - 120)
+            text(cr, 'current' if i == 0 else 'copy', x + w - 28, ry + (rh - 16) / 2, 8, RED_HI if i == 0 else MUTED, 'Bold', a, 'right')
+            self.hot.append((x + 18, ry, w - 36, rh - 3, (lambda *_, t=txt: self._clip.set_text(t, -1))))
+        text(cr, f'{len(self.clips)} recent · click one to copy it again', x + 22, y + h - 18, 8, MUTED, 'Regular', a)
+
+    def tab_timer(self, cr, x, y, w, h, a, tint):
+        rem = self.timer_remaining()
+        running = bool(self.timer_end)
+        frac = rem / self.timer_total if self.timer_total else 0
+        cx, cy, rr = x + 82, y + 64, 50
+        cr.set_line_width(6); cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.new_path(); cr.set_source_rgba(1, 1, 1, 0.1 * a); cr.arc(cx, cy, rr, 0, 2 * math.pi); cr.stroke()
+        cr.new_path(); cr.set_source_rgba(*RED, a)
+        cr.arc(cx, cy, rr, -math.pi / 2, -math.pi / 2 + 2 * math.pi * max(0.001, frac)); cr.stroke()
+        text(cr, f'{int(rem // 60):02d}:{int(rem % 60):02d}', cx, cy - 15, 17, TXT, 'Light', a, 'center')
+        # presets
+        for i, mins in enumerate((1, 5, 10, 15, 25, 45)):
+            bx, by = x + 168 + (i % 3) * 62, y + 10 + (i // 3) * 40
+            rrect(cr, bx, by, 54, 30, 15); cr.set_source_rgba(1, 1, 1, 0.09 * a); cr.fill()
+            text(cr, f'{mins} min', bx + 27, by + 7, 9, TXT, 'Regular', a, 'center')
+            self.hot.append((bx, by, 54, 30, (lambda *_, s=mins * 60: (self.timer_start(s), self._retarget()))))
+        # controls
+        bx = x + w - 120
+        rrect(cr, bx, y + 14, 96, 34, 17); cr.set_source_rgba(*RED, a); cr.fill()
+        text(cr, 'Pause' if running else 'Start', bx + 48, y + 22, 10.5, (1, 1, 1), 'Bold', a, 'center')
+        self.hot.append((bx, y + 14, 96, 34, lambda *_: ((self.timer_pause() if self.timer_end else self.timer_start()), self._retarget())))
+        rrect(cr, bx, y + 58, 96, 34, 17); cr.set_source_rgba(1, 1, 1, 0.09 * a); cr.fill()
+        text(cr, 'Reset', bx + 48, y + 66, 10.5, TXT, 'Regular', a, 'center')
+        self.hot.append((bx, y + 58, 96, 34, lambda *_: (self.timer_reset(), self._retarget())))
+        fx = x + 168
+        rrect(cr, fx, y + 92, 178, 30, 15); cr.set_source_rgba(*(RED if self.pomo else (1, 1, 1)), (0.9 if self.pomo else 0.09) * a); cr.fill()
+        lab = (('Focus' if self.pomo['phase'] == 'work' else 'Break') + f' · session {self.pomo["n"] + 1}') if self.pomo else 'Focus 25 / 5  (Pomodoro)'
+        text(cr, lab, fx + 89, y + 99, 9.5, (1, 1, 1), 'Bold', a, 'center')
+        self.hot.append((fx, y + 92, 178, 30, lambda *_: (self.timer_reset() if self.pomo else self.pomo_start(), self._retarget())))
