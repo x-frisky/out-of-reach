@@ -1,3 +1,4 @@
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 """Login/lock background: wallpaper + round avatar centred above where the name and
 password field sit (lightdm-gtk-greeter puts the login box at 50%, 60%)."""
 import sys

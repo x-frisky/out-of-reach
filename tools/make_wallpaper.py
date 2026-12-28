@@ -1,3 +1,4 @@
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 # Rebuilds "Out of Reach" at a true 3840x2160:
 #  - background is re-synthesised (smooth, no compression blocks)
 #  - hand silhouettes are traced into a mask and re-rendered with crisp, anti-aliased edges

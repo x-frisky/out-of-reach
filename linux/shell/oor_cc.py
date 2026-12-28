@@ -1,3 +1,4 @@
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 """Control Center (macOS 26/27 style). Click a module to open its page:
 Wi-Fi (networks, join, disconnect), Bluetooth (devices, connect, scan), Display (real backlight,
 Night Shift), Sound (volume, output + input device). Toggle circles switch things on/off."""

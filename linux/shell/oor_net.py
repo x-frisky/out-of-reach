@@ -1,7 +1,17 @@
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 """Wi-Fi (NetworkManager), Bluetooth (bluez) and sound-device (PulseAudio/PipeWire) helpers
 shared by the menu bar and Control Center. Everything blocking runs in threads."""
 import re, subprocess, threading
 from oor_common import *
+
+TOAST = None      # set by the shell: shows messages in the notch instead of system notifications
+
+
+def tell(title, sub=''):
+    if TOAST:
+        TOAST(title, sub)
+    else:
+        spawn(['notify-send', '-i', 'network-wireless', title, sub])
 
 
 def bg(fn, *args, done=None):
@@ -97,13 +107,13 @@ def join_wifi(ssid, secured, known, after=None):
         if not ok and secured and ('Secrets' in err or 'password' in err.lower() or not known):
             ask_wifi_password(ssid, lambda pw: bg(wifi_connect, ssid, pw, done=finished2))
         elif not ok:
-            spawn(['notify-send', '-i', 'network-wireless', 'Wi-Fi', f'Could not join “{ssid}”.'])
+            tell(f'Could not join “{ssid}”', 'Wi-Fi')
         if after:
             after()
 
     def finished2(res):
         if not res[0]:
-            spawn(['notify-send', '-i', 'network-wireless', 'Wi-Fi', f'Could not join “{ssid}”: wrong password?'])
+            tell(f'Could not join “{ssid}”', 'wrong password?')
         if after:
             after()
     if secured and not known:

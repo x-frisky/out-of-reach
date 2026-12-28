@@ -1,3 +1,4 @@
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 from PIL import Image, ImageDraw, ImageFilter
 S = 256
 def save(im, name): im.resize((64, 64), Image.LANCZOS).save('linux/icons/' + name)

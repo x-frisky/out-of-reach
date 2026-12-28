@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 # OUT OF REACH — put your previous Linux desktop back exactly as it was.
 set -u
 CONF="$HOME/.config/outofreach"

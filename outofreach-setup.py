@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 """Out of Reach Setup — one-click install / restore for the macOS-style Linux Mint makeover."""
-import os, subprocess, sys, threading
+import json, os, subprocess, sys, threading
 
 import gi
 gi.require_version('Gtk', '3.0')
@@ -24,6 +25,12 @@ window { background-color: #120607; }
 .log text { background-color: #0b0304; color: #f5dfe1; }
 .status { color: rgba(255,255,255,0.8); }
 checkbutton label { color: #fff; }
+stackswitcher button { padding: 6px 18px; border-radius: 10px; }
+stackswitcher button:checked { background-image: none; background-color: #ff1f35; color: #fff; }
+.sect { color: #ff4d5e; font-weight: bold; font-size: 11px; letter-spacing: 2px; margin-top: 10px; }
+.row-label { color: #fff; }
+.row-sub { color: rgba(255,230,232,0.55); font-size: 10px; }
+.settings-box { padding: 6px 4px; }
 """
 
 
@@ -161,7 +168,23 @@ class Setup(Gtk.Window):
         self.log.get_style_context().add_class('log')
         sc.add(self.log)
         box.pack_start(sc, True, True, 0)
-        self.add(box)
+        # two pages: Install / Settings
+        stack = Gtk.Stack()
+        stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        stack.add_titled(box, 'install', 'Install')
+        stack.add_titled(SettingsPage(self), 'settings', 'Settings')
+        sw = Gtk.StackSwitcher()
+        sw.set_stack(stack)
+        sw.set_halign(Gtk.Align.CENTER)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        outer.set_margin_top(10)
+        outer.pack_start(sw, False, False, 0)
+        outer.pack_start(stack, True, True, 0)
+        credit = Gtk.Label(label='Out of Reach · © 2026 Syed Mohsin Ali (x-frisky)')
+        credit.get_style_context().add_class('row-sub')
+        credit.set_margin_bottom(8)
+        outer.pack_start(credit, False, False, 0)
+        self.add(outer)
         self.connect('destroy', Gtk.main_quit)
         self._pulse = None
 
@@ -244,6 +267,174 @@ class Setup(Gtk.Window):
                 ok = False
                 GLib.idle_add(self.append, f'{e}\n')
         GLib.idle_add(self.busy, False, done if ok else 'Finished with a warning — see the log above.')
+
+
+CONF = os.path.join(HOME, '.config', 'outofreach', 'shell.json')
+DEFAULTS = {
+    'scale': 'auto', 'clock_24h': False, 'tagline': 'out of reach',
+    'dock': {'icon_size': 36, 'magnify': 1.55, 'autohide': 'intelligent', 'show_recent': False, 'previews': True},
+    'menubar': {'autohide': 'smart'},
+    'notch': {'idle_style': 'camera', 'hover_open': True, 'live': True, 'bounce': True, 'glow': True,
+              'weather': True, 'weather_city': ''},
+    'widgets': {'enabled': ['clock', 'calendar', 'system', 'spotify']},
+    'hot_corners': {'top-left': '', 'top-right': '', 'bottom-left': 'launchpad', 'bottom-right': 'desktop'},
+    'spotify': {'keep_running': True},
+}
+
+
+class SettingsPage(Gtk.ScrolledWindow):
+    """Every Out of Reach option in one place. Apply saves ~/.config/outofreach/shell.json and reloads the shell."""
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.conf = self._load()
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.box.get_style_context().add_class('settings-box')
+        for m in (self.box.set_margin_start, self.box.set_margin_end):
+            m(22)
+        self.box.set_margin_bottom(16)
+        self.getters = []
+        c = self.conf
+        self.sect('GENERAL')
+        self.combo('Size of everything', 'Auto follows your screen size',
+                   [('auto', 'Auto'), ('0.9', '90%'), ('1.0', '100%'), ('1.25', '125%'), ('1.5', '150%'), ('1.75', '175%'), ('2.0', '200%')],
+                   str(c.get('scale', 'auto')), lambda v: self.put(('scale',), v if v == 'auto' else float(v)))
+        self.switch('24-hour clock', 'Off = 12-hour (11:59 PM)', c.get('clock_24h', False), lambda v: self.put(('clock_24h',), v))
+        self.entry('Tagline', 'Shown under the clock and in the notch', c.get('tagline', 'out of reach'), lambda v: self.put(('tagline',), v))
+        self.sect('MENU BAR')
+        self.combo('Hide the menu bar', '', [('smart', 'When an app reaches the top'), ('always', 'Always (show on hover)'), ('never', 'Never')],
+                   c.get('menubar', {}).get('autohide', 'smart'), lambda v: self.put(('menubar', 'autohide'), v))
+        self.sect('NOTCH')
+        n = c.get('notch', {})
+        self.combo('Idle look', '', [('camera', 'Camera'), ('info', 'Time & battery'), ('minimal', 'Minimal')],
+                   n.get('idle_style', 'camera'), lambda v: self.put(('notch', 'idle_style'), v))
+        for key, label, sub in (('hover_open', 'Open on hover', ''), ('live', 'Live activities', 'music, timers, downloads, installs'),
+                                ('bounce', 'Bouncy animation', ''), ('glow', 'Red glow', ''), ('weather', 'Weather', 'from wttr.in')):
+            self.switch(label, sub, n.get(key, True), (lambda v, k=key: self.put(('notch', k), v)))
+        self.entry('Weather city', 'Empty = detect automatically', n.get('weather_city', ''), lambda v: self.put(('notch', 'weather_city'), v))
+        self.sect('DOCK')
+        d = c.get('dock', {})
+        self.scale_row('Icon size', '', 28, 64, d.get('icon_size', 36), lambda v: self.put(('dock', 'icon_size'), int(v)))
+        self.switch('Magnification', '', d.get('magnify', 1.55) > 1.01, lambda v: self.put(('dock', 'magnify'), 1.55 if v else 1.0))
+        self.combo('Hide the dock', '', [('intelligent', 'When a window touches it'), ('always', 'Always'), ('never', 'Never')],
+                   d.get('autohide', 'intelligent'), lambda v: self.put(('dock', 'autohide'), v))
+        self.switch('Window previews on hover', '', d.get('previews', True), lambda v: self.put(('dock', 'previews'), v))
+        self.switch('Show recent apps', '', d.get('show_recent', False), lambda v: self.put(('dock', 'show_recent'), v))
+        self.sect('DESKTOP WIDGETS')
+        en = c.get('widgets', {}).get('enabled', DEFAULTS['widgets']['enabled'])
+        for key, label in (('clock', 'Clock'), ('calendar', 'Calendar'), ('system', 'System rings'), ('spotify', 'Spotify')):
+            self.switch(label, '', key in en, (lambda v, k=key: self.toggle_widget(k, v)))
+        self.sect('HOT CORNERS')
+        acts = [('', 'Nothing'), ('launchpad', 'Launchpad'), ('mission', 'Mission Control'), ('spotlight', 'Spotlight'),
+                ('control', 'Control Center'), ('desktop', 'Show desktop'), ('lock', 'Lock screen')]
+        hc = c.get('hot_corners', {})
+        for corner, label in (('top-left', 'Top left'), ('top-right', 'Top right'), ('bottom-left', 'Bottom left'), ('bottom-right', 'Bottom right')):
+            self.combo(label, '', acts, hc.get(corner, ''), (lambda v, k=corner: self.put(('hot_corners', k), v)))
+        self.sect('SPOTIFY')
+        self.switch('Keep Spotify running in the background', 'starts hidden at login, never auto-plays',
+                    c.get('spotify', {}).get('keep_running', True), lambda v: self.put(('spotify', 'keep_running'), v))
+        row = Gtk.Box(spacing=10)
+        row.set_margin_top(14)
+        apply = Gtk.Button(label='Apply')
+        apply.get_style_context().add_class('big'); apply.get_style_context().add_class('install')
+        apply.connect('clicked', lambda *_: self.apply())
+        reset = Gtk.Button(label='Reset to defaults')
+        reset.get_style_context().add_class('big'); reset.get_style_context().add_class('restore')
+        reset.connect('clicked', lambda *_: self.reset())
+        row.pack_start(apply, True, True, 0)
+        row.pack_start(reset, True, True, 0)
+        self.box.pack_start(row, False, False, 0)
+        self.msg = Gtk.Label(label='', xalign=0)
+        self.msg.get_style_context().add_class('status')
+        self.box.pack_start(self.msg, False, False, 0)
+        self.add(self.box)
+
+    # ---- storage
+    def _load(self):
+        try:
+            return json.load(open(CONF))
+        except Exception:
+            return json.loads(json.dumps(DEFAULTS))
+
+    def put(self, path, value):
+        d = self.conf
+        for k in path[:-1]:
+            d = d.setdefault(k, {})
+        d[path[-1]] = value
+
+    def toggle_widget(self, key, on):
+        en = self.conf.setdefault('widgets', {}).setdefault('enabled', list(DEFAULTS['widgets']['enabled']))
+        if on and key not in en:
+            en.append(key)
+        elif not on and key in en:
+            en.remove(key)
+
+    def apply(self):
+        os.makedirs(os.path.dirname(CONF), exist_ok=True)
+        with open(CONF, 'w') as f:
+            json.dump(self.conf, f, indent=2)
+        oor = os.path.join(INSTALLED, 'shell', 'oor.py')
+        if os.path.exists(oor) and os.path.exists(os.path.join(HOME, '.config', 'autostart', 'outofreach-shell.desktop')):
+            subprocess.Popen([sys.executable, oor, 'reload'], start_new_session=True)
+            self.msg.set_text('Saved — the shell is reloading with your settings.')
+        else:
+            self.msg.set_text('Saved — these settings apply when you install.')
+
+    def reset(self):
+        keep = {k: self.conf[k] for k in ('dock',) if k in self.conf}
+        pinned = keep.get('dock', {}).get('pinned')
+        self.conf = json.loads(json.dumps(DEFAULTS))
+        if pinned:
+            self.conf['dock']['pinned'] = pinned
+        self.apply()
+        self.msg.set_text('Defaults restored (your pinned dock apps are kept). Reopen this page to see them.')
+
+    # ---- row builders
+    def sect(self, title):
+        l = Gtk.Label(label=title, xalign=0)
+        l.get_style_context().add_class('sect')
+        self.box.pack_start(l, False, False, 0)
+
+    def _row(self, label, sub, widget):
+        h = Gtk.Box(spacing=12)
+        v = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        a = Gtk.Label(label=label, xalign=0); a.get_style_context().add_class('row-label')
+        v.pack_start(a, False, False, 0)
+        if sub:
+            b = Gtk.Label(label=sub, xalign=0); b.get_style_context().add_class('row-sub')
+            v.pack_start(b, False, False, 0)
+        v.set_valign(Gtk.Align.CENTER)
+        h.pack_start(v, True, True, 0)
+        widget.set_valign(Gtk.Align.CENTER)
+        h.pack_end(widget, False, False, 0)
+        self.box.pack_start(h, False, False, 2)
+
+    def switch(self, label, sub, value, cb):
+        w = Gtk.Switch(); w.set_active(bool(value))
+        w.connect('state-set', lambda _w, st: (cb(st), False)[1])
+        self._row(label, sub, w)
+
+    def combo(self, label, sub, options, value, cb):
+        w = Gtk.ComboBoxText()
+        for key, text in options:
+            w.append(key, text)
+        if not w.set_active_id(str(value)):
+            w.set_active(0)
+        w.connect('changed', lambda c: cb(c.get_active_id()))
+        self._row(label, sub, w)
+
+    def entry(self, label, sub, value, cb):
+        w = Gtk.Entry(); w.set_text(value or ''); w.set_width_chars(18)
+        w.connect('changed', lambda e: cb(e.get_text()))
+        self._row(label, sub, w)
+
+    def scale_row(self, label, sub, lo, hi, value, cb):
+        w = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lo, hi, 1)
+        w.set_value(value); w.set_size_request(180, -1); w.set_value_pos(Gtk.PositionType.RIGHT)
+        w.connect('value-changed', lambda sc: cb(sc.get_value()))
+        self._row(label, sub, w)
 
 
 if __name__ == '__main__':

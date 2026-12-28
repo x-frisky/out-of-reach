@@ -1,3 +1,4 @@
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 import sys
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 S = 512

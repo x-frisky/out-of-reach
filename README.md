@@ -1,5 +1,7 @@
 # Out of Reach — a macOS-style makeover for Linux Mint
 
+*by Syed Mohsin Ali ([@x-frisky](https://github.com/x-frisky))*
+
 A deep-red, macOS Tahoe/Golden Gate–style desktop for **Linux Mint (Xfce)**: a transparent menu bar
 wrapped around a Dynamic Island notch, a magnifying dock, Spotlight, Launchpad, Control Center,
 Mission Control, a Mac-style login/lock screen and a 4K "Out of Reach" wallpaper.
@@ -110,3 +112,8 @@ An X11 session, Python 3 with GTK 3 + Wnck (`python3-gi`, `gir1.2-wnck-3.0`), Pu
 - Icons build on **Papirus** (GPL-3.0) when installed; the cursor is **Bibata** (GPL-3.0) when installed.
 - The wallpaper is based on the "Out of Reach" cover art; it belongs to its owner and is included for personal use only.
 - Everything else in this repository: MIT.
+
+---
+
+**Out of Reach** — designed and made by **Syed Mohsin Ali** ([@x-frisky](https://github.com/x-frisky)).  
+© 2026 Syed Mohsin Ali (x-frisky). Released under the [MIT licence](LICENSE): you can use and change it, but keep this copyright notice.

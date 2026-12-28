@@ -1,3 +1,4 @@
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 # Builds the "OutOfReach" GTK2/3/4 + xfwm4 theme by recolouring Mint-Y-Dark-Red (GPL-3).
 import os, re, shutil
 from PIL import Image

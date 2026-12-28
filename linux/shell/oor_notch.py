@@ -1,3 +1,4 @@
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 """Dynamic Island for the top of the screen.
 
 idle      tiny black pill that merges into the menu bar
@@ -175,6 +176,16 @@ class Island(Gtk.Window):
         threading.Thread(target=work, daemon=True).start()
         return True
 
+    def _scan_tasks_soon(self):
+        if getattr(self, '_scan_pending', None):
+            return
+        def go():
+            self._scan_pending = None
+            threading.Thread(target=lambda: GLib.idle_add(self._tasks_set, self._scan_downloads(), self._scan_installs()),
+                             daemon=True).start()
+            return False
+        self._scan_pending = GLib.timeout_add(200, go)
+
     # ------------------------------------------------------------ live activities: downloads + installs
     def _scan_downloads(self):
         d = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
@@ -274,7 +285,7 @@ class Island(Gtk.Window):
                     app = info
                     break
         self.show_toast({'kind': 'taskdone', 'title': f'{t["label"]} {verb}', 'app': app}, 6)
-        spawn(['notify-send', '-i', 'emblem-ok-symbolic', f'{t["label"]} {verb}', 'Finished in the background.'])
+
 
     def _privacy_set(self, apps, cam):
         mic = bool(apps)
@@ -319,9 +330,16 @@ class Island(Gtk.Window):
     def _dir_changed(self, mon, f, other, ev):
         if ev in (Gio.FileMonitorEvent.MOVED_IN, Gio.FileMonitorEvent.RENAMED) and other is not None and ev == Gio.FileMonitorEvent.RENAMED:
             f = other
-        if ev not in (Gio.FileMonitorEvent.CHANGES_DONE_HINT, Gio.FileMonitorEvent.MOVED_IN, Gio.FileMonitorEvent.RENAMED):
+        if ev not in (Gio.FileMonitorEvent.CHANGES_DONE_HINT, Gio.FileMonitorEvent.MOVED_IN, Gio.FileMonitorEvent.RENAMED,
+                      Gio.FileMonitorEvent.CREATED, Gio.FileMonitorEvent.CHANGED):
+            return
+        if ev in (Gio.FileMonitorEvent.CREATED, Gio.FileMonitorEvent.CHANGED) and not (f.get_path() or '').endswith(self.PARTIAL):
             return
         path = f.get_path()
+        if path and path.endswith(self.PARTIAL) and ev in (Gio.FileMonitorEvent.CREATED, Gio.FileMonitorEvent.CHANGES_DONE_HINT,
+                                                         Gio.FileMonitorEvent.CHANGED):
+            self._scan_tasks_soon()           # a download just started: show it right away
+            return
         if not path or os.path.basename(path).startswith('.') or path.endswith(self.PARTIAL) or path in self._file_seen:
             return
         GLib.timeout_add(1200, lambda: (self._file_ready(path), False)[1])
@@ -430,9 +448,14 @@ class Island(Gtk.Window):
             return 'live', 290, 28, 10
         return self._idle_target()
 
+    def _bt_devices(self):
+        bb = getattr(self.shell, 'btbatt', None)
+        return list(bb.connected.items()) if bb and bb.connected else []
+
     def _idle_target(self):
         style = self.nconf('idle_style', 'camera')
-        extra = (26 if (self.mic_on or self.cam_on) else 0) + (24 if getattr(self, 'tasks', None) else 0)
+        extra = (26 if (self.mic_on or self.cam_on) else 0) + (24 if getattr(self, 'tasks', None) else 0) + \
+            (46 if self._bt_devices() else 0)
         if style == 'info':
             return 'idle', 206 + extra, 22, 9
         if style == 'minimal':
@@ -503,12 +526,12 @@ class Island(Gtk.Window):
                 self._dnd(True)
                 self.timer_start(25 * 60)
                 self.toast = {'kind': 'pomo', 'until': now + 4, 'text': 'Back to focus', 'sub': 'Do Not Disturb is on'}
-            spawn(['notify-send', '-i', 'alarm-symbolic', self.toast['text'], self.toast['sub']])
+
         elif self.timer_end and now >= self.timer_end:
             self.timer_end = None
             self.timer_left = 0
             self.notify('timerdone')
-            spawn(['notify-send', '-i', 'alarm-symbolic', 'Timer finished', 'Your timer is done.'])
+
             if shutil.which('canberra-gtk-play'):
                 spawn(['canberra-gtk-play', '-i', 'complete'])
         if (self.hud and self.hud['until'] <= now) or (self.toast and self.toast['until'] <= now):
@@ -530,6 +553,10 @@ class Island(Gtk.Window):
             m = self.shell.media
             if m.active and m.status == 'Playing' and not self.opened:
                 self.toast = {'kind': 'track', 'until': now + 3.0}
+        elif kind.startswith('wifi:'):
+            ssid = kind[5:]
+            self.toast = {'kind': 'wifi', 'ssid': ssid, 'until': now + 3.0}
+            self._glow_t = now
         elif kind in ('plugged', 'unplugged', 'lowbattery', 'timerdone', 'lowpower-on', 'lowpower-off'):
             self.toast = {'kind': kind, 'until': now + (6.0 if kind == 'timerdone' else 3.0)}
             self._glow_t = now
@@ -798,6 +825,15 @@ class Island(Gtk.Window):
                 rrect(cr, bx + 4, h / 2 - 4, 18, 8, 2.5); cr.set_source_rgba(1, 1, 1, 0.45 * a); cr.set_line_width(1); cr.stroke()
                 rrect(cr, bx + 5.5, h / 2 - 2.5, max(1.5, 15 * b.level), 5, 1.5)
                 cr.set_source_rgba(*(GREEN if b.charging else (1, 1, 1)), a); cr.fill()
+        devs = self._bt_devices()
+        if devs:
+            # connected Bluetooth device: headset/BT icon + battery, like AirPods on a Mac
+            _, (name, batt, icon) = devs[0]
+            dx = x + w - 52 - (26 if (self.mic_on or self.cam_on) else 0)
+            glyph(cr, 'headset' if 'audio' in (icon or '') or 'head' in (icon or '') else 'bt', dx + 7, h / 2, 6.5, TXT, a)
+            if batt is not None:
+                col = RED if batt <= 15 else (GREEN if batt > 50 else (1.0, 0.8, 0.1))
+                text(cr, f'{batt}%', dx + 16, (h - 14) / 2, 8.5, col, 'Bold', a)
         if getattr(self, 'tasks', None):
             # background activity: a small red ring that steps round once a second
             rx = x + 16
@@ -944,6 +980,16 @@ class Island(Gtk.Window):
                 cr.set_line_width(3.5); cr.new_path(); cr.set_source_rgba(1, 1, 1, 0.15 * a); cr.arc(cx_, cy_, 15, 0, 2 * math.pi); cr.stroke()
                 cr.new_path(); cr.set_source_rgba(*col, a); cr.arc(cx_, cy_, 15, -math.pi / 2, -math.pi / 2 + 2 * math.pi * batt / 100); cr.stroke()
                 text(cr, f'{batt}', cx_, cy_ - 8, 9, TXT, 'Bold', a, 'center')
+        elif k == 'wifi':
+            ssid = self.toast.get('ssid', '')
+            cx_, cy_ = x + 30, h / 2 + 7
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            for i, rr in enumerate((16, 11, 6)):
+                cr.set_source_rgba(*(RED_HI if ssid else MUTED), a); cr.set_line_width(2.4)
+                cr.new_path(); cr.arc(cx_, cy_, rr, math.radians(225), math.radians(315)); cr.stroke()
+            cr.arc(cx_, cy_, 2, 0, 2 * math.pi); cr.fill()
+            text(cr, f'Connected to {ssid}' if ssid else 'Wi-Fi disconnected', x + 56, 10, 11.5, TXT, 'Bold', a, width=w - 80)
+            text(cr, 'Wi-Fi', x + 56, 30, 9.5, TXT_DIM, 'Regular', a)
         elif k == 'taskdone':
             cr.set_source_rgba(*GREEN, a); cr.arc(x + 30, h / 2, 11, 0, 2 * math.pi); cr.fill()
             cr.set_source_rgba(0, 0, 0, a); cr.set_line_width(2.2); cr.set_line_cap(cairo.LINE_CAP_ROUND)
@@ -1051,8 +1097,8 @@ class Island(Gtk.Window):
             self._controls(cr, x + w - 72, 62, 30, 8, a)
         else:
             now = datetime.now()
-            text(cr, hm(now, self.shell.conf), x + 24, 14, 26, TXT, 'Light', a)
-            text(cr, now.strftime('%A, %d %B'), x + 24, 58, 10, TXT_DIM, 'Regular', a)
+            text(cr, hm(now, self.shell.conf), x + 24, 14, 26, RED_HI, 'Light', a)
+            text(cr, now.strftime('%A, %d %B'), x + 24, 58, 10, RED_HI, 'Regular', 0.8 * a)
             self._info_line(cr, x, 22, a, 'right', right=x + w - 24)
             text(cr, 'click to open · drop files to shelve', x + w - 24, 58, 8.5, MUTED, 'Regular', a, 'right')
 
@@ -1060,6 +1106,8 @@ class Island(Gtk.Window):
         # tabs
         icons = {'media': 'music', 'shelf': 'tray', 'timer': 'timer', 'remind': 'bell', 'notes': 'note', 'clip': 'clip'}
         tabs = [(t, icons[t]) for t in self.nconf('tabs', list(icons)) if t in icons] + [('settings', 'gear')]
+        if self._bt_devices():
+            tabs.insert(1 if tabs and tabs[0][0] == 'media' else 0, ('devices', 'bt'))
         if getattr(self, 'tasks', None) or getattr(self, 'done', None):
             tabs.insert(0, ('tasks', 'down'))
         if self.tab not in [t for t, _ in tabs]:
@@ -1121,10 +1169,10 @@ class Island(Gtk.Window):
         if not self.now_playing():
             self._spotify_card(cr, x, y + 14, w, a)
             now = datetime.now()
-            tw_, _ = text(cr, hm(now, self.shell.conf, ampm=False), x + 24, y + 6, 40, TXT, 'Thin', a)
+            tw_, _ = text(cr, hm(now, self.shell.conf, ampm=False), x + 24, y + 6, 40, RED_HI, 'Thin', a)
             if not self.shell.conf.get('clock_24h', False):
                 text(cr, now.strftime('%p'), x + 30 + tw_, y + 14, 12, RED_HI, 'Regular', a)
-            text(cr, now.strftime('%A, %d %B %Y'), x + 26, y + 64, 10, TXT_DIM, 'Regular', a)
+            text(cr, now.strftime('%A, %d %B %Y'), x + 26, y + 64, 10, RED_HI, 'Regular', 0.8 * a)
             text(cr, self.shell.conf.get('tagline', '').upper(), x + 26, y + 84, 8, RED, 'Bold', a, spacing=4)
             # week strip
             start = now - timedelta(days=now.weekday())
@@ -1244,6 +1292,143 @@ class Island(Gtk.Window):
             text(cr, 'saved automatically', x + w / 2, y + h / 2 + 4, 8.5, MUTED, 'Regular', a, 'center')
         self.hot.append((x + 22, y + 2, w - 44, h - 14, lambda *_: self.shell.open_notes()))
 
+    MODE_LABELS = {'a2dp-sink': 'Music', 'a2dp-sink-sbc_xq': 'Music HQ', 'a2dp-sink-aac': 'Music AAC',
+                   'a2dp-sink-aptx': 'aptX', 'a2dp-sink-aptx_hd': 'aptX HD', 'a2dp-sink-ldac': 'LDAC',
+                   'headset-head-unit-msbc': 'Calls', 'headset-head-unit': 'Calls', 'headset-head-unit-cvsd': 'Calls basic'}
+
+    def _bt_modes(self, mac):
+        """[(profile, label, active)] from PipeWire/PulseAudio for this headset, cached for 3 s."""
+        now = time.monotonic()
+        cache = getattr(self, '_mode_cache', {})
+        if mac in cache and now - cache[mac][0] < 3:
+            return cache[mac][1]
+        out = []
+        try:
+            card = 'bluez_card.' + mac.replace(':', '_')
+            for c in json.loads(run(['pactl', '--format=json', 'list', 'cards']) or '[]'):
+                if c.get('name') == card:
+                    act = c.get('active_profile')
+                    seen = set()
+                    for prof, info in c.get('profiles', {}).items():
+                        lab = self.MODE_LABELS.get(prof)
+                        if not lab or not info.get('available', True) or lab in seen:
+                            continue
+                        if prof == 'headset-head-unit' and 'headset-head-unit-msbc' in c['profiles']:
+                            continue
+                        seen.add(lab)
+                        out.append((prof, lab, prof == act))
+        except Exception:
+            pass
+        order = ['Music', 'Music HQ', 'Music AAC', 'aptX', 'aptX HD', 'LDAC', 'Calls', 'Calls basic']
+        out.sort(key=lambda m: order.index(m[1]) if m[1] in order else 99)
+        cache[mac] = (now, out)
+        self._mode_cache = cache
+        return out
+
+    def _set_bt_mode(self, mac, prof):
+        spawn(['pactl', 'set-card-profile', 'bluez_card.' + mac.replace(':', '_'), prof])
+        self._mode_cache = {}
+        GLib.timeout_add(600, lambda: (self.queue_draw(), False)[1])
+
+    def _batt_age(self, mac):
+        try:
+            out = run(['upower', '-i', '/org/freedesktop/UPower/devices/headset_dev_' + mac.replace(':', '_')])
+            m = re.search(r'\((\d+) seconds? ago\)', out)
+            if m:
+                sec = int(m.group(1))
+                return 'just now' if sec < 60 else f'{sec // 60} min ago'
+        except Exception:
+            pass
+        return ''
+
+    def tab_devices(self, cr, x, y, w, h, a, tint):
+        """Connected Bluetooth device, laid out in rows:
+        icon · name · status ............ battery ring
+        sound modes
+        Use for sound · Disconnect ......... Bluetooth Settings"""
+        devs = self._bt_devices()
+        if not devs:
+            text(cr, 'No Bluetooth devices connected', x + w / 2, y + h / 2 - 8, 10.5, TXT_DIM, 'Regular', a, 'center')
+            return
+        if not hasattr(self, 'dev_index'):
+            self.dev_index = 0
+        self.dev_index %= len(devs)
+        mac, (name, batt, icon) = devs[self.dev_index]
+        L = x + 22                    # left edge
+        R = x + w - 22                # right edge
+        # row 1 ------------------------------------------------------------
+        pb = load_icon(icon if Gtk.IconTheme.get_default().has_icon(icon or '') else 'bluetooth', 40)
+        if pb:
+            Gdk.cairo_set_source_pixbuf(cr, pb, L, y + 2); cr.paint_with_alpha(a)
+        tx = L + 52
+        ring_r = 18
+        rcx, rcy = R - ring_r - 2, y + 22
+        text_w = (rcx - ring_r - 14) - tx
+        text(cr, name, tx, y + 2, 12, TXT, 'Bold', a, width=text_w)
+        upd = self._batt_age(mac)
+        text(cr, 'Connected', tx, y + 22, 8.5, GREEN, 'Bold', a)
+        if upd:
+            text(cr, f'battery updated {upd}', tx + 66, y + 22, 8.5, MUTED, 'Regular', a, width=text_w - 66)
+        cr.set_line_width(3.5); cr.new_path(); cr.set_source_rgba(1, 1, 1, 0.12 * a); cr.arc(rcx, rcy, ring_r, 0, 2 * math.pi); cr.stroke()
+        if batt is not None:
+            col = RED if batt <= 15 else (GREEN if batt > 50 else (1.0, 0.8, 0.1))
+            cr.new_path(); cr.set_source_rgba(*col, a)
+            cr.arc(rcx, rcy, ring_r, -math.pi / 2, -math.pi / 2 + 2 * math.pi * batt / 100); cr.stroke()
+            text(cr, f'{batt}', rcx, rcy - 8, 9.5, TXT, 'Bold', a, 'center')
+        else:
+            text(cr, '—', rcx, rcy - 8, 9.5, MUTED, 'Bold', a, 'center')
+        # row 2: sound modes ----------------------------------------------------
+        my = y + 50
+        text(cr, 'MODE', L, my + 5, 7, MUTED, 'Bold', a, spacing=2)
+        mx = L + 52
+        for prof, label, active in self._bt_modes(mac):
+            tw_, _ = text_size(cr, label, 8.5, 'Bold')
+            pw = tw_ + 20
+            if mx + pw > R:
+                break
+            rrect(cr, mx, my, pw, 22, 11)
+            cr.set_source_rgba(*(RED if active else (1, 1, 1)), (0.95 if active else 0.08) * a); cr.fill()
+            text(cr, label, mx + pw / 2, my + 4, 8.5, (1, 1, 1), 'Bold', a if active else 0.75 * a, 'center')
+            self.hot.append((mx, my, pw, 22, (lambda *_, m_=mac, p_=prof: self._set_bt_mode(m_, p_))))
+            mx += pw + 6
+        # row 3: actions ---------------------------------------------------------
+        by = y + 82
+        default_sink = getattr(self, '_sink_cache', (0, ''))
+        if time.monotonic() - default_sink[0] > 3:
+            self._sink_cache = default_sink = (time.monotonic(), run(['pactl', 'get-default-sink']).strip())
+        sink_id = 'bluez_output.' + mac.replace(':', '_')
+        is_out = sink_id in default_sink[1]
+        bx = L + 52
+        lab = 'Sound output ✓' if is_out else 'Use for sound'
+        tw_, _ = text_size(cr, lab, 8.5, 'Bold')
+        bw = tw_ + 24
+        rrect(cr, bx, by, bw, 26, 13); cr.set_source_rgba(*(RED if is_out else (1, 1, 1)), (1 if is_out else 0.09) * a); cr.fill()
+        text(cr, lab, bx + bw / 2, by + 6, 8.5, (1, 1, 1), 'Bold', a, 'center')
+
+        def use(*_, sid=sink_id):
+            for line in run(['pactl', 'list', 'short', 'sinks']).splitlines():
+                p_ = line.split('\t')
+                if len(p_) > 1 and p_[1].startswith(sid):
+                    spawn(['pactl', 'set-default-sink', p_[1]])
+            self._sink_cache = (0, '')
+        self.hot.append((bx, by, bw, 26, use))
+        bx2 = bx + bw + 8
+        tw2, _ = text_size(cr, 'Disconnect', 8.5, 'Bold')
+        bw2 = tw2 + 24
+        rrect(cr, bx2, by, bw2, 26, 13); cr.set_source_rgba(1, 1, 1, 0.09 * a); cr.fill()
+        text(cr, 'Disconnect', bx2 + bw2 / 2, by + 6, 8.5, TXT, 'Bold', a, 'center')
+        self.hot.append((bx2, by, bw2, 26, lambda *_, m_=mac: (spawn(['bluetoothctl', 'disconnect', m_]),
+                                                               GLib.timeout_add(1500, lambda: (self.shell.btbatt.refresh(), False)[1]))))
+        sw, _ = text_size(cr, 'Bluetooth Settings…', 8.5, 'Bold')
+        text(cr, 'Bluetooth Settings…', R, by + 6, 8.5, RED_HI, 'Bold', a, 'right')
+        self.hot.append((R - sw - 4, by, sw + 8, 26, lambda *_: spawn(['blueman-manager'])))
+        # more than one device: small switcher
+        if len(devs) > 1:
+            text(cr, f'{self.dev_index + 1} / {len(devs)} devices  ›', R, y + h - 18, 8, MUTED, 'Bold', a, 'right')
+            self.hot.append((R - 120, y + h - 22, 120, 20, lambda *_: setattr(self, 'dev_index', self.dev_index + 1)))
+        else:
+            text(cr, 'Noise cancelling (ANC) and EQ are set in the headphone maker\'s app', L, y + h - 18, 8, MUTED, 'Regular', a)
+
     def tab_tasks(self, cr, x, y, w, h, a, tint):
         """Activity: downloads and installs running in the background, and what just finished."""
         text(cr, 'Activity', x + 24, y + 4, 12, TXT, 'Bold', a)
@@ -1311,7 +1496,8 @@ class Island(Gtk.Window):
                     tabs = [o for o in order if o in tabs or o == t]
                 self.set_nconf('tabs', tabs)
             px += pill(px, y + 62, lab, t in cur, flip) + 5
-        text(cr, 'Changes apply instantly · more in ~/.config/outofreach/shell.json', rows_x, y + h - 20, 8, MUTED, 'Regular', a)
+        text(cr, 'Changes apply instantly · more in the Setup app', rows_x, y + h - 20, 8, MUTED, 'Regular', a)
+        text(cr, 'Out of Reach © 2026 Syed Mohsin Ali', x + w - 24, y + h - 20, 8, RED_HI, 'Bold', a, 'right')
 
     def tab_clip(self, cr, x, y, w, h, a, tint):
         if not self.clips:

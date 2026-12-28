@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 """
 OUT OF REACH — desktop widget suite for Linux (GTK3 + cairo, no extra installs).
 

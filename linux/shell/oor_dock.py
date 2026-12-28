@@ -1,3 +1,4 @@
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 """macOS-style dock: magnification, running dots, bounce on launch, window cycling,
 drop files on apps or the Trash, intelligent auto-hide."""
 import math, os, time

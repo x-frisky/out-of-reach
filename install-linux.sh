@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 # OUT OF REACH — complete macOS-style makeover for Linux (best on Linux Mint Xfce).
 #   top menu bar · Dynamic Island · magnifying dock · Spotlight · Launchpad · Control Center
 #   traffic-light windows · red dark theme · 4K wallpaper · desktop widgets · hot corners
@@ -49,7 +50,8 @@ if [ ! -f "$BACKUP/.done" ]; then
       "org.gnome.desktop.wm.preferences button-layout" \
       "org.gnome.desktop.background picture-uri" "org.gnome.desktop.background picture-uri-dark" \
       "org.mate.interface gtk-theme" "org.mate.interface icon-theme" "org.mate.background picture-filename" \
-      "org.mate.Marco.general theme"; do
+      "org.mate.Marco.general theme" "org.blueman.general plugin-list" \
+      "org.gnome.nm-applet disable-connected-notifications" "org.gnome.nm-applet disable-disconnected-notifications"; do
       set -- $kv
       v="$(gsettings get "$1" "$2" 2>/dev/null)" && printf '%s\t%s\t%s\n' "$1" "$2" "$v" >> "$BACKUP/gsettings.txt"
     done
@@ -342,6 +344,21 @@ case "${DE,,}" in
   *)          have xfconf-query && apply_xfce; have gsettings && apply_gnome ;;
 esac
 have gsettings && gsettings set org.gnome.desktop.interface color-scheme prefer-dark 2>/dev/null
+
+# ------------------------------------------------------------------ one place for alerts: the notch
+# Bluetooth, Wi-Fi and power changes are shown in the notch, so silence the duplicate system pop-ups.
+if have gsettings; then
+  if gsettings list-keys org.blueman.general >/dev/null 2>&1; then
+    cur="$(gsettings get org.blueman.general plugin-list)"
+    case "$cur" in *ConnectionNotifier*) ;; *)
+      new="$(printf '%s' "$cur" | sed -e "s/^@as \[\]$/['!ConnectionNotifier']/;t" -e "s/^\[\]$/['!ConnectionNotifier']/;t" -e "s/^\[\(.\+\)\]$/[\1, '!ConnectionNotifier']/")"
+      gsettings set org.blueman.general plugin-list "$new" 2>/dev/null ;;
+    esac
+  fi
+  gsettings set org.gnome.nm-applet disable-connected-notifications true 2>/dev/null
+  gsettings set org.gnome.nm-applet disable-disconnected-notifications true 2>/dev/null
+fi
+have xfconf-query && xset_ xfce4-power-manager /xfce4-power-manager/general-notification bool false
 
 # ------------------------------------------------------------------ the shell (island, dock, spotlight, ...)
 if python3 -c "import gi; gi.require_version('Gtk','3.0'); gi.require_version('Wnck','3.0'); gi.require_version('PangoCairo','1.0')" 2>/dev/null; then

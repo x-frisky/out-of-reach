@@ -1,3 +1,4 @@
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 """Shared bits for the Out of Reach shell: palette, drawing, config, system + media services."""
 import json, math, os, re, shutil, subprocess, threading, time, urllib.request
 
@@ -351,6 +352,16 @@ def glyph(cr, kind, cx, cy, r, color=TXT, alpha=1.0):
     elif kind == 'repeat':
         cr.set_line_width(max(1.3, r * 0.14))
         rrect(cr, cx - r * 0.7, cy - r * 0.45, r * 1.4, r * 0.9, r * 0.35); cr.stroke()
+    elif kind == 'bt':
+        cr.set_line_width(max(1.3, r * 0.15)); cr.set_line_join(cairo.LINE_JOIN_ROUND); cr.new_path()
+        cr.move_to(cx - r * 0.5, cy - r * 0.45); cr.line_to(cx + r * 0.45, cy + r * 0.4); cr.line_to(cx, cy + r * 0.85)
+        cr.line_to(cx, cy - r * 0.85); cr.line_to(cx + r * 0.45, cy - r * 0.4); cr.line_to(cx - r * 0.5, cy + r * 0.45)
+        cr.stroke()
+    elif kind == 'headset':
+        cr.set_line_width(max(1.4, r * 0.16)); cr.new_path()
+        cr.arc(cx, cy + r * 0.1, r * 0.7, math.pi, 2 * math.pi); cr.stroke()
+        rrect(cr, cx - r * 0.85, cy + r * 0.05, r * 0.38, r * 0.7, r * 0.15); cr.fill()
+        rrect(cr, cx + r * 0.47, cy + r * 0.05, r * 0.38, r * 0.7, r * 0.15); cr.fill()
     elif kind == 'gear':
         cr.set_line_width(max(1.3, r * 0.15))
         for i in range(8):
@@ -513,6 +524,9 @@ class Volume:
                 self._proc = subprocess.Popen(['pactl', 'subscribe'], stdout=subprocess.PIPE, text=True)
                 last = 0
                 for line in self._proc.stdout:
+                    if 'source-output' in line and ('new' in line or 'remove' in line):
+                        GLib.idle_add(self.on_change, 'mic-event')
+                        continue
                     if "on sink" in line and 'change' in line:
                         now = time.monotonic()
                         if now - last < 0.04:
@@ -609,7 +623,14 @@ class Battery:
                     break
         self.level, self.charging = self._read()
         self._low_warned = False
-        GLib.timeout_add_seconds(2, self._poll)
+        GLib.timeout_add_seconds(5, self._poll)
+        # real time: UPower signals the instant the charger is plugged in or out
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            bus.signal_subscribe('org.freedesktop.UPower', 'org.freedesktop.DBus.Properties', 'PropertiesChanged', None, None,
+                                 Gio.DBusSignalFlags.NONE, lambda *a: GLib.timeout_add(60, lambda: (self._poll(), False)[1]))
+        except Exception:
+            pass
 
     def _read(self):
         if not self.path:

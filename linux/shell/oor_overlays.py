@@ -1,3 +1,4 @@
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 """Spotlight search, Launchpad and Control Center."""
 import ast, operator, os, threading, time
 from oor_common import *

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 # OUT OF REACH — macOS-style login + lock screen (Linux Mint / LightDM).
 # On Mint the lock screen IS the login screen (light-locker), so this changes both.
 # Needs administrator rights:      sudo bash login-screen-linux.sh

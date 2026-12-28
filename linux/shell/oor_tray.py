@@ -1,3 +1,4 @@
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 """Tray host for the menu bar: StatusNotifierItem (KDE/AppIndicator, Electron apps) + XApp status icons
 (Linux Mint apps like Update Manager, nm-applet). Lets tray icons live in our menu bar once the
 Xfce panel is gone."""

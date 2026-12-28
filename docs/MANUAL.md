@@ -44,6 +44,14 @@ box ticked it also puts Mint's original login screen back (asks for your passwor
 From a terminal: `bash ~/.local/share/outofreach/restore-linux.sh` and
 `sudo bash ~/.local/share/outofreach/login-screen-linux.sh --undo`.
 
+## 2b. Settings (in the Setup app)
+
+Open **Out of Reach Setup** → **Settings** tab. Change the size of everything, 12/24-hour clock, tagline,
+menu bar hiding, the notch (idle look, hover, live activities, bounce, red glow, weather), the dock (icon
+size, magnification, hiding, previews, recent apps), which desktop widgets show, hot corners and the
+Spotify background option. Press **Apply** — the shell reloads with your choices. **Reset to defaults**
+keeps your pinned dock apps.
+
 ## 3. Using it
 
 ### Menu bar
@@ -73,6 +81,13 @@ From a terminal: `bash ~/.local/share/outofreach/restore-linux.sh` and
   *Minimal*), open on hover, live activities, bouncy animation, red glow, weather, and which tabs are shown.
   Changes apply instantly. It moves with a springy Dynamic-Island bounce and glows red when
   something pops up.
+
+### Bluetooth devices
+While a Bluetooth device is connected, the idle notch shows its icon and battery (the real value the
+device reports). The notch's **Devices** tab shows the name, battery ring and when it last reported,
+the **sound modes** your headset supports (Music, Music HQ, Calls…), **Use for sound** and **Disconnect**.
+Connect / disconnect / low-battery pop-ups appear instantly — only in the notch, not twice.
+Noise cancelling (ANC) and EQ use each maker's private protocol, so they stay in the maker's own app.
 
 ### Reminders
 Type naturally: `call mom at 18:30`, `stretch in 20m`, `tea in 1h`, `pay rent tomorrow 9:00`.
@@ -184,3 +199,8 @@ Everything sizes itself from your main screen (`"scale": "auto"`): 1366×768 is 
 `tools/make_wallpaper.py` (4K wallpaper from the 640 px cover), `tools/make_gtk_theme.py`
 (recolours Mint-Y-Dark-Red, adds traffic lights and the notification theme), `tools/make_assets.py`
 (menu-bar icons, blurred Launchpad wallpaper). Run them from the repository root; `make_wallpaper.py` expects the original 640 px cover at `tools/source.png`.
+
+---
+
+**Out of Reach** — designed and made by **Syed Mohsin Ali** ([@x-frisky](https://github.com/x-frisky)).  
+© 2026 Syed Mohsin Ali (x-frisky). Released under the [MIT licence](../LICENSE): you can use and change it, but keep this copyright notice.

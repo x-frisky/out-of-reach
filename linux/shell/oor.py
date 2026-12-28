@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 """OUT OF REACH shell — one process for the Dynamic Island, dock, Spotlight, Launchpad,
 Control Center, hot corners and desktop widgets.
 
@@ -24,6 +25,10 @@ class Shell(Gtk.Application):
 
     # services call this for anything the island should react to
     def event(self, kind):
+        if kind == 'mic-event':
+            if getattr(self, 'island', None):
+                GLib.timeout_add(150, lambda: (self.island._privacy_poll(), False)[1])
+            return False
         cc = getattr(self, 'cc', None)
         cc_open = bool(cc and cc.get_visible())
         # changes made from Control Center's own sliders don't need the island HUD (macOS does the same)
@@ -171,6 +176,8 @@ class Shell(Gtk.Application):
         self.notes_popup = SM.TextPopup(self, 'Quick Notes', True, SM.save_notes)
         self.remind_popup = SM.TextPopup(self, 'New Reminder', False, self._add_reminder, 'What, and when?')
         self.btbatt = SM.BTBattery(self._bt_event)
+        import oor_net
+        oor_net.TOAST = lambda title, sub='': self.island.show_toast({'kind': 'pomo', 'text': title, 'sub': sub}, 4) if self.island else None
         self.mission = SM.MissionControl(self)
         self.snap = None   # xfwm4 tile_on_move gives live edge snapping
         self.saver = SM.BatterySaver(self)
@@ -214,7 +221,6 @@ class Shell(Gtk.Application):
     def _reminder_due(self, r):
         if self.island:
             self.island.show_toast({'kind': 'reminder', 'title': r['title']}, 8)
-        spawn(['notify-send', '-i', 'alarm-symbolic', 'Reminder', r['title']])
         if shutil.which('canberra-gtk-play'):
             spawn(['canberra-gtk-play', '-i', 'bell'])
 
@@ -231,7 +237,12 @@ class Shell(Gtk.Application):
         self.notes_popup.open(load_notes())
 
     def _bt_event(self, kind, dev):
-        if self.island:
+        if not self.island:
+            return
+        if kind == 'bt-update':
+            self.island._retarget()
+            self.island.queue_draw()
+        else:
             self.island.show_toast({'kind': kind, 'dev': dev}, 4)
 
     def menu(self, win, ev):          # right-click on a desktop widget

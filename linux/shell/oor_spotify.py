@@ -1,3 +1,4 @@
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 """Spotify desktop widget: blurred album-art glass card, big cover, live progress, controls.
 Works with the Spotify app or the Spotify web player in a browser (any MPRIS player as fallback)."""
 import math, os, time

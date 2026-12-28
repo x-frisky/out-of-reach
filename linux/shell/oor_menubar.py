@@ -1,3 +1,4 @@
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 """macOS (Tahoe) style menu bar: transparent, wraps around the island/notch.
 
 left   logo menu · bold app name · File · Edit · View · Window · Help   (real actions)
@@ -107,7 +108,16 @@ class MenuBar(Gtk.Window):
         self.wifi = {'on': True, 'ssid': '', 'signal': 0}
         GLib.timeout_add_seconds(1, self._tick)
         GLib.timeout_add(90, self._watch)
-        GLib.timeout_add_seconds(8, self._wifi_poll)
+        GLib.timeout_add_seconds(15, self._wifi_poll)
+        # real time: NetworkManager signals connection changes immediately
+        try:
+            sb = self._sysbus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)   # keep a reference or the listener dies
+            sb.signal_subscribe('org.freedesktop.NetworkManager', None, 'StateChanged', None, None,
+                                Gio.DBusSignalFlags.NONE, lambda *a: self._wifi_soon())
+            sb.signal_subscribe('org.freedesktop.NetworkManager', 'org.freedesktop.DBus.Properties', 'PropertiesChanged',
+                                '/org/freedesktop/NetworkManager', None, Gio.DBusSignalFlags.NONE, lambda *a: self._wifi_soon())
+        except Exception:
+            pass
         self._wifi_poll()
         self._active_changed()
 
@@ -131,17 +141,36 @@ class MenuBar(Gtk.Window):
         def work():
             on = run(['nmcli', 'radio', 'wifi']).strip() == 'enabled'
             ssid, sig = '', 0
-            for line in run(['nmcli', '-t', '-f', 'ACTIVE,SSID,SIGNAL', 'dev', 'wifi'], timeout=4).splitlines():
-                if line.startswith('yes:'):
-                    parts = line.split(':')
-                    ssid, sig = parts[1], int(parts[-1] or 0)
+            for line in run(['nmcli', '-t', '-f', 'NAME,TYPE', 'connection', 'show', '--active']).splitlines():
+                if line.endswith(':802-11-wireless'):
+                    ssid = line.rsplit(':', 1)[0].replace('\\:', ':')
+            if ssid:
+                for line in run(['nmcli', '-t', '-f', 'ACTIVE,SIGNAL', 'dev', 'wifi', 'list', '--rescan', 'no'], timeout=3).splitlines():
+                    if line.startswith('yes:'):
+                        sig = int(line.split(':')[-1] or 0)
             self._bt_on = 'Powered: yes' in run(['bluetoothctl', 'show'], timeout=3)
             wired = any(':ethernet:connected' in l for l in run(['nmcli', '-t', '-f', 'DEVICE,TYPE,STATE', 'dev']).splitlines())
             GLib.idle_add(self._wifi_set, on, ssid, sig, wired)
         threading.Thread(target=work, daemon=True).start()
         return True
 
+    def _wifi_soon(self):
+        # NetworkManager signals before the change is complete: look now and again shortly after
+        if not getattr(self, '_wifi_pending', None):
+            self._wifi_pending = GLib.timeout_add(250, self._wifi_fire)
+            GLib.timeout_add(1200, lambda: (self._wifi_poll(), False)[1])
+            GLib.timeout_add(3000, lambda: (self._wifi_poll(), False)[1])
+
+    def _wifi_fire(self):
+        self._wifi_pending = None
+        self._wifi_poll()
+        return False
+
     def _wifi_set(self, on, ssid, sig, wired):
+        prev = getattr(self, 'wifi', {}).get('ssid') if getattr(self, '_wifi_seen', False) else ssid
+        self._wifi_seen = True
+        if ssid != prev:
+            self.shell.event('wifi:' + ssid)        # notch pop-up instead of the network applet's notification
         self.wifi = {'on': on, 'ssid': ssid, 'signal': sig, 'wired': wired}
         self.queue_draw()
         return False
@@ -703,7 +732,8 @@ class MenuBar(Gtk.Window):
         disk = f'{st.f_bavail * st.f_frsize / 1e9:.0f} GB available of {st.f_blocks * st.f_frsize / 1e9:.0f} GB'
         geo = self.geo
         rows = [('Chip', cpu), ('Graphics', gpu), ('Memory', f'{mem:.0f} GB'), ('Display', f'{geo.width} × {geo.height}'),
-                ('Storage', disk), ('System', f'{osname} · kernel {platform.release()}')]
+                ('Storage', disk), ('System', f'{osname} · kernel {platform.release()}'),
+                ('Desktop', 'Out of Reach · © 2026 Syed Mohsin Ali (x-frisky)')]
         grid = Gtk.Grid(column_spacing=14, row_spacing=6)
         grid.set_margin_top(14)
         for i, (k, v) in enumerate(rows):
@@ -956,7 +986,8 @@ class MenuBar(Gtk.Window):
             if not ok and secured and pw is None:
                 ask()
             elif not ok:
-                spawn(['notify-send', 'Wi-Fi', f'Could not join “{ssid}”.'])
+                import oor_net
+                oor_net.tell(f'Could not join “{ssid}”', 'Wi-Fi')
             self._wifi_poll()
             return False
 

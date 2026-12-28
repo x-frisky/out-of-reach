@@ -1,3 +1,4 @@
+# Out of Reach — © 2026 Syed Mohsin Ali (x-frisky). MIT licence, see LICENSE.
 """Smart features: reminders + quick notes (island tabs), Bluetooth device battery pop-ups,
 Mission Control, snap preview, smart battery saver."""
 import json, math, os, re, threading, time
@@ -161,11 +162,50 @@ class BTBattery:
         self.on_event = on_event
         self.connected = {}
         self._first = True
-        GLib.timeout_add_seconds(6, self._poll)
+        self._pending = None
+        # real time: BlueZ tells us the moment a device connects, disconnects or its battery changes
+        try:
+            self.sysbus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            for iface in ('org.freedesktop.DBus.Properties', 'org.freedesktop.DBus.ObjectManager'):
+                self.sysbus.signal_subscribe('org.bluez', iface, None, None, None, Gio.DBusSignalFlags.NONE,
+                                             lambda *a: self._soon())
+        except Exception:
+            self.sysbus = None
+        GLib.timeout_add(800, lambda: (self._poll(), False)[1])
+        GLib.timeout_add_seconds(30, self._poll)            # slow safety net only
+
+    def _soon(self):
+        if self._pending is None:
+            self._pending = GLib.timeout_add(120, self._fire)
+
+    def _fire(self):
+        self._pending = None
+        self._poll()
+        return False
 
     def _poll(self):
-        threading.Thread(target=self._work, daemon=True).start()
+        if self.sysbus:
+            self.sysbus.call('org.bluez', '/', 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects', None, None,
+                             Gio.DBusCallFlags.NONE, 1500, None, self._got)
+        else:
+            threading.Thread(target=self._work, daemon=True).start()
         return True
+
+    def _got(self, bus, res):
+        try:
+            objs = bus.call_finish(res).unpack()[0]
+        except Exception:
+            threading.Thread(target=self._work, daemon=True).start()
+            return
+        now = {}
+        for path, ifaces in objs.items():
+            dev = ifaces.get('org.bluez.Device1')
+            if not dev or not dev.get('Connected'):
+                continue
+            batt = ifaces.get('org.bluez.Battery1', {}).get('Percentage')
+            now[dev.get('Address', path)] = (dev.get('Alias') or dev.get('Name') or 'Bluetooth device',
+                                             int(batt) if batt is not None else None, dev.get('Icon', 'bluetooth'))
+        self._apply(now)
 
     def _work(self):
         out = run(['bluetoothctl', 'devices', 'Connected'], timeout=3)
@@ -178,6 +218,10 @@ class BTBattery:
                 icon = (re.search(r'Icon: (\S+)', info) or [None, 'bluetooth'])[1]
                 now[p[1]] = (p[2], int(m.group(1)) if m else None, icon)
         GLib.idle_add(self._apply, now)
+
+    def refresh(self):
+        self._poll()
+        return False
 
     def _apply(self, now):
         if not self._first:
@@ -192,7 +236,10 @@ class BTBattery:
                 if old and d[1] is not None and old[1] is not None and d[1] <= 15 < old[1]:
                     self.on_event('bt-low', d)
         self._first = False
+        changed = set(now) != set(self.connected) or any(now[k][1] != self.connected.get(k, (0, None))[1] for k in now)
         self.connected = now
+        if changed:
+            self.on_event('bt-update', None)
         return False
 
 
