@@ -704,6 +704,10 @@ class Media:
             self.status = 'Stopped'
             self.art, self._art_url, self.tint = None, None, RED
         new = (self.title, self.artist, self.status)
+        if self.status == 'Playing':
+            self.last_playing_t = time.monotonic()
+        if self.active and self.is_spotify:
+            self._remember()
         if old != new:
             kind = 'track' if new[0] and (old[0], old[1]) != (new[0], new[1]) else 'media'
             self.on_change(kind)
@@ -767,6 +771,51 @@ class Media:
     @property
     def active(self):
         return bool(self.player and self.title)
+
+    LAST = os.path.join(HOME, '.cache', 'outofreach', 'last-track.json')
+    LAST_ART = os.path.join(HOME, '.cache', 'outofreach', 'last-art.png')
+
+    def _remember(self):
+        now = time.monotonic()
+        d = {'title': self.title, 'artist': self.artist, 'album': self.album, 'length': self.length,
+             'position': self.live_position(), 'shuffle': bool(getattr(self, 'shuffle', False)),
+             'loop': getattr(self, 'loop', None) or 'None', 'player': self.player or ''}
+        same = getattr(self, '_last', None) and self._last.get('title') == d['title']
+        if same and now - getattr(self, '_last_save', 0) < 10:
+            self._last.update(d)
+            return
+        self._last, self._last_save = d, now
+        try:
+            os.makedirs(os.path.dirname(self.LAST), exist_ok=True)
+            json.dump(d, open(self.LAST, 'w'))
+            if self.art is not None and getattr(self, '_art_saved_for', None) != self._art_url:
+                self.art.savev(self.LAST_ART, 'png', [], [])
+                self._art_saved_for = self._art_url
+                self._last_art = self.art
+        except Exception:
+            pass
+
+    def last(self):
+        if getattr(self, '_last', None) is None:
+            try:
+                self._last = json.load(open(self.LAST))
+            except Exception:
+                self._last = {}
+        if getattr(self, '_last_art', None) is None and os.path.exists(self.LAST_ART):
+            try:
+                self._last_art = GdkPixbuf.Pixbuf.new_from_file(self.LAST_ART)
+            except Exception:
+                self._last_art = False
+        return self._last
+
+    def view(self):
+        """What the widgets should show: the live player, or the last Spotify track (paused) if Spotify is closed."""
+        if self.active:
+            return self
+        d = self.last()
+        if d.get('title'):
+            return LastTrack(self, d, getattr(self, '_last_art', None) or None)
+        return self
 
     @property
     def is_spotify(self):
@@ -837,6 +886,55 @@ class Media:
                 self._call(self.player, 'org.mpris.MediaPlayer2', 'Raise')
             except Exception:
                 pass
+
+
+class LastTrack:
+    """Stand-in for the player while Spotify is closed: shows the last song, paused. Any control
+    starts Spotify in the background and passes the command on once it is ready."""
+
+    def __init__(self, media, d, art):
+        self.media, self.d = media, d
+        self.title, self.artist, self.album = d.get('title', ''), d.get('artist', ''), d.get('album', '')
+        self.length, self.position = d.get('length', 0), d.get('position', 0)
+        self.shuffle, self.loop = d.get('shuffle', False), d.get('loop', 'None')
+        self.art = art
+        self.status = 'Paused'
+        self.player = d.get('player') or 'org.mpris.MediaPlayer2.spotify'
+        self.active = True
+        self.is_spotify = True
+        self.tint = dominant_color(art) if art else RED
+        self.url = ''
+
+    def live_position(self):
+        return self.position
+
+    def _resume(self, cmd):
+        keeper = getattr(self.media, 'keeper', None)
+        if keeper:
+            keeper.resume(cmd)
+
+    def cmd(self, method):
+        self._resume('Play' if method == 'PlayPause' else method)
+
+    def toggle_shuffle(self):
+        self._resume('Play')
+
+    def cycle_loop(self):
+        self._resume('Play')
+
+    def seek_to(self, frac):
+        self._resume('Play')
+
+    def raise_player(self):
+        keeper = getattr(self.media, 'keeper', None)
+        if keeper:
+            keeper.show()
+
+    def app_volume(self):
+        return None
+
+    def set_app_volume(self, frac):
+        pass
 
 
 class Weather:

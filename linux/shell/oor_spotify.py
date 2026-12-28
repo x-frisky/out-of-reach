@@ -111,7 +111,7 @@ class SpotifyWidget(Gtk.Window):
         cr.scale(self.s, self.s)
         self.hot = []
         W, H = self.BW, self.BH
-        m = self.shell.media
+        m = self.shell.media.view()
         sp = m.active
         # same Liquid Glass card as the clock / calendar / system widgets
         liquid_glass(cr, 0.5, 0.5, W - 1, H - 1, 22)
@@ -212,7 +212,7 @@ class SpotifyWidget(Gtk.Window):
             return True
         seek = getattr(self, '_seek', None)
         if seek and seek[0] <= x <= seek[0] + seek[2] and seek[1] - 8 <= y <= seek[1] + 12:
-            self.shell.media.seek_to((x - seek[0]) / seek[2])
+            self.shell.media.view().seek_to((x - seek[0]) / seek[2])
             self.queue_draw()
             return True
         for hx, hy, hw, hh, cb in reversed(self.hot):

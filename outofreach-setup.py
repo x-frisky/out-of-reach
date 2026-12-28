@@ -27,28 +27,62 @@ checkbutton label { color: #fff; }
 """
 
 
-NEEDS = [  # (how to check, apt package)
-    ("import gi; gi.require_version('Wnck', '3.0')", 'gir1.2-wnck-3.0'),
-    ("import gi; gi.require_version('Gtk', '3.0')", 'gir1.2-gtk-3.0'),
-    ('import PIL', 'python3-pil'),
+# what the shell needs, and its package name on each family of distros
+NEEDS = [  # (how to check, {package manager: package})
+    ("import gi; gi.require_version('Wnck', '3.0')",
+     {'apt': 'gir1.2-wnck-3.0', 'dnf': 'libwnck3', 'pacman': 'libwnck3', 'zypper': 'typelib-1_0-Wnck-3_0'}),
+    ("import gi; gi.require_version('Gtk', '3.0')",
+     {'apt': 'gir1.2-gtk-3.0', 'dnf': 'gtk3', 'pacman': 'gtk3', 'zypper': 'typelib-1_0-Gtk-3_0'}),
+    ("import gi", {'apt': 'python3-gi', 'dnf': 'python3-gobject', 'pacman': 'python-gobject', 'zypper': 'python3-gobject'}),
+    ('import PIL', {'apt': 'python3-pil', 'dnf': 'python3-pillow', 'pacman': 'python-pillow', 'zypper': 'python3-Pillow'}),
 ]
-TOOLS = [('xprop', 'x11-utils'), ('wmctrl', 'wmctrl'), ('pactl', 'pulseaudio-utils'), ('nmcli', 'network-manager'),
-         ('bluetoothctl', 'bluez')]
+TOOLS = [
+    ('xprop', {'apt': 'x11-utils', 'dnf': 'xprop', 'pacman': 'xorg-xprop', 'zypper': 'xprop'}),
+    ('wmctrl', {'apt': 'wmctrl', 'dnf': 'wmctrl', 'pacman': 'wmctrl', 'zypper': 'wmctrl'}),
+    ('pactl', {'apt': 'pulseaudio-utils', 'dnf': 'pulseaudio-utils', 'pacman': 'libpulse', 'zypper': 'pulseaudio-utils'}),
+    ('nmcli', {'apt': 'network-manager', 'dnf': 'NetworkManager', 'pacman': 'networkmanager', 'zypper': 'NetworkManager'}),
+    ('bluetoothctl', {'apt': 'bluez', 'dnf': 'bluez', 'pacman': 'bluez-utils', 'zypper': 'bluez'}),
+]
+XTST = {'apt': 'libxtst6', 'dnf': 'libXtst', 'pacman': 'libxtst', 'zypper': 'libXtst6'}
+
+
+def package_manager():
+    import shutil as sh
+    for pm, exe in (('apt', 'apt-get'), ('dnf', 'dnf'), ('pacman', 'pacman'), ('zypper', 'zypper')):
+        if sh.which(exe):
+            return pm
+    return None
+
+
+def install_command(pm, pkgs):
+    return {'apt': ['apt-get', 'install', '-y'], 'dnf': ['dnf', 'install', '-y'],
+            'pacman': ['pacman', '-S', '--needed', '--noconfirm'], 'zypper': ['zypper', '--non-interactive', 'install']}[pm] + pkgs
 
 
 def missing_packages():
-    import shutil as sh
+    import shutil as sh, glob
+    pm = package_manager() or 'apt'
     miss = []
-    for code, pkg in NEEDS:
+    for code, pk in NEEDS:
         if subprocess.run([sys.executable, '-c', code], capture_output=True).returncode != 0:
-            miss.append(pkg)
-    for tool, pkg in TOOLS:
+            miss.append(pk[pm])
+    for tool, pk in TOOLS:
         if not sh.which(tool):
-            miss.append(pkg)
-    if not os.path.exists('/usr/lib/x86_64-linux-gnu/libXtst.so.6') and not any(
-            os.path.exists(p) for p in ('/usr/lib/libXtst.so.6', '/usr/lib64/libXtst.so.6')):
-        miss.append('libxtst6')
-    return miss
+            miss.append(pk[pm])
+    if not glob.glob('/usr/lib*/libXtst.so.6') and not glob.glob('/usr/lib/*/libXtst.so.6'):
+        miss.append(XTST[pm])
+    return list(dict.fromkeys(miss))
+
+
+def session_warning():
+    if os.environ.get('XDG_SESSION_TYPE', '').lower() == 'wayland':
+        return ('You are in a Wayland session. The theme, wallpaper and login screen work, but the menu bar, '
+                'notch, dock and widgets need an X11 (Xorg) session — log out and pick "Xorg" / "X11" at login.')
+    de = os.environ.get('XDG_CURRENT_DESKTOP', '').lower()
+    if 'xfce' not in de and 'cinnamon' not in de:
+        return (f'Best on Xfce (Linux Mint Xfce, Xubuntu, Debian/Fedora Xfce). On "{de or "this desktop"}" '
+                'the theme and shell work, but the desktop\'s own panels may stay visible.')
+    return ''
 
 
 def find(name):
@@ -106,6 +140,12 @@ class Setup(Gtk.Window):
         row.pack_start(self.bi, True, True, 0)
         row.pack_start(self.br, True, True, 0)
         box.pack_start(row, False, False, 0)
+        warn = session_warning()
+        if warn:
+            wl = Gtk.Label(label='⚠ ' + warn, xalign=0)
+            wl.set_line_wrap(True)
+            wl.get_style_context().add_class('hero-sub')
+            box.pack_start(wl, False, False, 0)
         self.status = Gtk.Label(label='Your current desktop is backed up before anything changes.', xalign=0)
         self.status.get_style_context().add_class('status')
         self.status.set_ellipsize(Pango.EllipsizeMode.END)
@@ -154,9 +194,10 @@ class Setup(Gtk.Window):
                 self.append('install-linux.sh not found next to this app.\n')
                 return
             miss = missing_packages()
-            if miss and os.path.exists('/usr/bin/apt-get'):
+            pm = package_manager()
+            if miss and pm:
                 steps.append((f'Installing what this computer is missing ({", ".join(miss)}) — enter your password…',
-                              ['pkexec', 'apt-get', 'install', '-y'] + miss))
+                              ['pkexec'] + install_command(pm, miss)))
             elif miss:
                 self.append(f'Please install these with your package manager first: {" ".join(miss)}\n')
             steps.append(('Installing the makeover…', ['bash', inst]))

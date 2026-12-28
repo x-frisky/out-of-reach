@@ -32,6 +32,19 @@ sudo bash login-screen-linux.sh --undo      # Mint's login screen back
 ```
 </details>
 
+## Which Linux does it work on?
+
+| Desktop / distro | What works |
+|---|---|
+| **Linux Mint Xfce** (tested), Xubuntu, Debian / Fedora / Arch / openSUSE with **Xfce on X11** | Everything |
+| **Linux Mint Cinnamon** | Everything; Cinnamon's own panel is set to auto-hide instead of removed |
+| GNOME, KDE Plasma, MATE **on X11** | Theme, wallpaper, menu bar, notch, dock and widgets; that desktop's own panels/top bar stay |
+| Any desktop on **Wayland** | Theme, wallpaper and login screen only — the shell needs an X11 (Xorg) session |
+
+Setup installs missing parts with **apt, dnf, pacman or zypper**. The Mac login/lock screen needs
+**LightDM** (Mint, Xubuntu, most Xfce spins); on GDM or SDDM it is skipped. Only Linux Mint Xfce has been
+tested end to end; the others follow the same code paths but have not been tried on real machines.
+
 ## What you get
 
 **Menu bar** — replaces the Xfce panel. Transparent over the desktop; when an app reaches the top it
@@ -80,8 +93,8 @@ Settings: `~/.config/outofreach/shell.json` — see the [manual](docs/MANUAL.md#
 
 ## Requirements
 
-Linux Mint 22 Xfce (other Xfce/Cinnamon/GNOME desktops get the parts they support),
-`python3-gi`, `gir1.2-wnck-3.0`, PulseAudio/PipeWire (`pactl`), NetworkManager (`nmcli`), `bluetoothctl`.
+An X11 session, Python 3 with GTK 3 + Wnck (`python3-gi`, `gir1.2-wnck-3.0`), PulseAudio or PipeWire
+(`pactl`), NetworkManager (`nmcli`), BlueZ (`bluetoothctl`). Setup installs whatever is missing.
 
 ## Credits and licences
 

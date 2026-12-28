@@ -528,7 +528,7 @@ class Island(Gtk.Window):
             self.hud = {'kind': kind, 'until': now + 1.6}
         elif kind == 'track':
             m = self.shell.media
-            if m.active and not self.opened:
+            if m.active and m.status == 'Playing' and not self.opened:
                 self.toast = {'kind': 'track', 'until': now + 3.0}
         elif kind in ('plugged', 'unplugged', 'lowbattery', 'timerdone', 'lowpower-on', 'lowpower-off'):
             self.toast = {'kind': kind, 'until': now + (6.0 if kind == 'timerdone' else 3.0)}
@@ -1042,7 +1042,7 @@ class Island(Gtk.Window):
 
     def draw_peek(self, cr, x, y, w, h, a, tint):
         m = self.shell.media
-        if m.active:
+        if self.now_playing():
             art_square(cr, m.art, x + 18, 16, 64, 14)
             text(cr, m.title, x + 96, 18, 11.5, TXT, 'Bold', a, width=w - 230)
             text(cr, m.artist or m.album, x + 96, 38, 9.5, TXT_DIM, 'Regular', a, width=w - 230)
@@ -1084,15 +1084,26 @@ class Island(Gtk.Window):
         art_square(cr, None, cx + 10, cy + 10, 44, 10)
         glyph(cr, 'spotify', cx + cw - 18, cy + 16, 6, (1, 1, 1), 0.8 * a)
         text(cr, 'SPOTIFY', cx + 64, cy + 11, 7, (1, 1, 1), 'Bold', 0.7 * a, spacing=2)
-        text(cr, 'Ready to play' if app else 'Spotify Web', cx + 64, cy + 24, 11, TXT, 'Bold', a)
+        last = self.shell.media.last() if app else {}
+        if last.get('title'):
+            lart = getattr(self.shell.media, '_last_art', None)
+            if lart:
+                art_square(cr, lart, cx + 10, cy + 10, 44, 10)
+            text(cr, last['title'], cx + 64, cy + 24, 11, TXT, 'Bold', a, width=cw - 168)
+            text(cr, last.get('artist', ''), cx + 64, cy + 42, 8.5, MUTED, 'Regular', a, width=cw - 168)
+        else:
+            text(cr, 'Ready to play' if app else 'Spotify Web', cx + 64, cy + 24, 11, TXT, 'Bold', a)
         bx, by, bw, bh = cx + cw - 92, cy + 34, 80, 22
         hov = bx <= self._hover_xy[0] <= bx + bw and by <= self._hover_xy[1] <= by + bh
         rrect(cr, bx, by, bw, bh, 11); cr.set_source_rgba(*RED, (0.85 if hov else 1) * a); cr.fill()
-        text(cr, 'Open', bx + bw / 2, by + 4, 9, (1, 1, 1), 'Bold', a, 'center')
+        resume = bool(app and self.shell.media.last().get('title'))
+        text(cr, 'Resume' if resume else 'Open', bx + bw / 2, by + 4, 9, (1, 1, 1), 'Bold', a, 'center')
 
         def go(*_):
             k = getattr(self.shell, 'spotify', None)
-            if k and k.info:
+            if k and k.info and resume:
+                k.resume('Play')             # plays your last song, Spotify stays in the background
+            elif k and k.info:
                 k.show()
             elif app:
                 app.launch([], Gdk.Display.get_default().get_app_launch_context())
@@ -1100,9 +1111,14 @@ class Island(Gtk.Window):
                 spawn(['xdg-open', 'https://open.spotify.com'])
         self.hot.append((cx, cy, cw, ch, go))
 
+    def now_playing(self):
+        """The notch shows the player while music plays (and 5 min after a pause); otherwise its main screen."""
+        m = self.shell.media
+        return m.active and (m.status == 'Playing' or time.monotonic() - getattr(m, 'last_playing_t', -1e9) < 300)
+
     def tab_media(self, cr, x, y, w, h, a, tint):
         m = self.shell.media
-        if not m.active:
+        if not self.now_playing():
             self._spotify_card(cr, x, y + 14, w, a)
             now = datetime.now()
             text(cr, now.strftime('%H:%M'), x + 24, y + 6, 40, TXT, 'Thin', a)

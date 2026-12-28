@@ -28,9 +28,18 @@ CSS="$GDIR/greeter.css"
 WALL="$HERE/wallpaper/out-of-reach-4k.jpg"; [ -f "$WALL" ] || WALL="$USER_HOME/Pictures/OutOfReach/out-of-reach-4k.jpg"
 for f in "$THEME_SRC" "$CSS" "$WALL"; do [ -e "$f" ] || { echo "Missing $f — run install-linux.sh first."; exit 1; }; done
 
-echo "▌ Installing lightdm-gtk-greeter (Mint's own package; slick-greeter stays installed as a fallback)"
-if ! dpkg -s lightdm-gtk-greeter >/dev/null 2>&1; then
-  apt-get install -y lightdm-gtk-greeter
+if ! command -v lightdm >/dev/null 2>&1; then
+  echo "This computer does not use LightDM (it probably uses GDM or SDDM), so the Mac login screen is skipped."
+  echo "Everything else from Out of Reach works normally."
+  exit 0
+fi
+echo "▌ Installing lightdm-gtk-greeter (your current greeter stays installed as a fallback)"
+if [ ! -e /usr/sbin/lightdm-gtk-greeter ] && [ ! -e /usr/bin/lightdm-gtk-greeter ]; then
+  if command -v apt-get >/dev/null; then apt-get install -y lightdm-gtk-greeter
+  elif command -v dnf >/dev/null; then dnf install -y lightdm-gtk
+  elif command -v pacman >/dev/null; then pacman -S --needed --noconfirm lightdm-gtk-greeter
+  elif command -v zypper >/dev/null; then zypper --non-interactive install lightdm-gtk-greeter
+  else echo "Install lightdm-gtk-greeter with your package manager, then run this again."; exit 1; fi
 fi
 
 echo "▌ Copying wallpaper, theme and avatar where the login screen can read them"

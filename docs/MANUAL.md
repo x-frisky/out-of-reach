@@ -1,5 +1,18 @@
 # Out of Reach — User Manual
 
+## 0. Which Linux does it work on?
+
+| Desktop / distro | What works |
+|---|---|
+| **Linux Mint Xfce** (tested), Xubuntu, Debian / Fedora / Arch / openSUSE with **Xfce on X11** | Everything |
+| **Linux Mint Cinnamon** | Everything; Cinnamon's own panel is set to auto-hide instead of removed |
+| GNOME, KDE Plasma, MATE **on X11** | Theme, wallpaper, menu bar, notch, dock and widgets; that desktop's own panels/top bar stay |
+| Any desktop on **Wayland** | Theme, wallpaper and login screen only — the shell needs an X11 (Xorg) session |
+
+Setup installs missing parts with **apt, dnf, pacman or zypper**. The Mac login/lock screen needs
+**LightDM** (Mint, Xubuntu, most Xfce spins); on GDM or SDDM it is skipped. Only Linux Mint Xfce has been
+tested end to end; the others follow the same code paths but have not been tried on real machines.
+
 ## 1. Install (one click)
 
 1. Download the repository (green **Code → Download ZIP** on GitHub, or the release zip) and extract it.
@@ -88,6 +101,14 @@ It hides when a window touches it — push the pointer to the bottom edge to bri
 With Spotify installed (Setup can install it from Flathub), the shell starts it hidden at every login
 and quietly restarts it if it quits, so the desktop widget and the notch always have it. Sign in the
 first time it opens; Spotify remembers you after that. Turn this off with `"spotify": {"keep_running": false}`.
+
+### Spotify always on the desktop
+The desktop widget always shows a player: while Spotify runs it is live; when Spotify is closed it shows
+your **last song, paused**, with its cover and position. Press play (or next / previous) and Spotify starts
+quietly in the background and continues. If Spotify is closed it is brought back hidden and **paused**
+within a few seconds — it never starts playing by itself.
+The notch keeps its own main screen (clock, week, Spotify card with **Resume**) and only switches to the
+player while music plays, or for five minutes after you pause.
 
 ### Desktop widgets
 Clock, calendar, system rings (CPU, RAM, disk, battery) and the **Spotify widget** (theme glass card,

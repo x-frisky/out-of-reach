@@ -477,7 +477,8 @@ class SpotifyKeeper:
         self.screen = Wnck.Screen.get_default()
         self.screen.connect('window-opened', self._opened)
         GLib.timeout_add_seconds(6, self._ensure)
-        GLib.timeout_add_seconds(20, self._watch)
+        GLib.timeout_add_seconds(5, self._watch)
+        shell.media.keeper = self
 
     @staticmethod
     def _find():
@@ -488,7 +489,8 @@ class SpotifyKeeper:
         return None
 
     def running(self):
-        return bool(run(['pgrep', '-f', '-i', '[s]potify'])) or any('spotify' in n.lower() for n in self.shell.media.players())
+        # exact process name (a path or command line that merely mentions "spotify" must not count)
+        return bool(run(['pgrep', '-x', 'spotify']).strip()) or any('spotify' in n.lower() for n in self.shell.media.players())
 
     def _ensure(self):
         if not self.info:
@@ -525,13 +527,51 @@ class SpotifyKeeper:
                     pass
                 return
 
-    def start(self, hidden=True):
+    def start(self, hidden=True, quiet=True):
         try:
             if hidden:
                 self.hide_until = time.time() + 40
+            if quiet:
+                # a background restart must never start the music by itself
+                self.quiet_until = time.time() + 30
+                GLib.timeout_add(700, self._hush)
             self.info.launch([], Gdk.Display.get_default().get_app_launch_context())
         except Exception:
             pass
+
+    def _hush(self):
+        if time.time() > getattr(self, 'quiet_until', 0):
+            return False
+        m = self.shell.media
+        name = next((n for n in m.players() if 'spotify' in n.lower()), None)
+        if name and m._get(name, 'PlaybackStatus') == 'Playing':
+            try:
+                m._call(name, 'org.mpris.MediaPlayer2.Player', 'Pause')
+            except Exception:
+                pass
+        return True
+
+    def resume(self, cmd='Play'):
+        """Start Spotify hidden if needed, then send the command as soon as its player is up."""
+        if not self.info:
+            return
+        self.quiet_until = 0                     # you asked for it: let it play
+        if not self.running():
+            self.start(hidden=True, quiet=False)
+        deadline = time.time() + 25
+
+        def try_send():
+            m = self.shell.media
+            name = next((n for n in m.players() if 'spotify' in n.lower()), None)
+            if name:
+                try:
+                    m._call(name, 'org.mpris.MediaPlayer2.Player', cmd)
+                    GLib.timeout_add(400, lambda: (m.poll(), False)[1])
+                    return False
+                except Exception:
+                    pass
+            return time.time() < deadline
+        GLib.timeout_add(500, try_send)
 
     def show(self):
         self.hide_until = 0
