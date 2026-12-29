@@ -856,9 +856,26 @@ class Media:
     def _set_art(self, pb, url):
         if url == self._art_url:
             self.art = pb
+            self._art_ready = url
             self.tint = dominant_color(pb)
+            if self.active and self.is_spotify:
+                self._save_art()
             self.on_change('art')
         return False
+
+    def _save_art(self):
+        # only the cover that really belongs to the current song (it loads a moment after the title changes)
+        if self.art is None or getattr(self, '_art_ready', None) != self._art_url:
+            return
+        if getattr(self, '_art_saved_for', None) == self._art_url:
+            return
+        try:
+            os.makedirs(os.path.dirname(self.LAST_ART), exist_ok=True)
+            self.art.savev(self.LAST_ART, 'png', [], [])
+            self._art_saved_for = self._art_url
+            self._last_art = self.art
+        except Exception:
+            pass
 
     def cmd(self, method):
         if self.player:
@@ -905,13 +922,12 @@ class Media:
         self._last, self._last_save = d, now
         try:
             os.makedirs(os.path.dirname(self.LAST), exist_ok=True)
-            json.dump(d, open(self.LAST, 'w'))
-            if self.art is not None and getattr(self, '_art_saved_for', None) != self._art_url:
-                self.art.savev(self.LAST_ART, 'png', [], [])
-                self._art_saved_for = self._art_url
-                self._last_art = self.art
+            with open(self.LAST + '.tmp', 'w') as fh:
+                json.dump(d, fh)
+            os.replace(self.LAST + '.tmp', self.LAST)
         except Exception:
             pass
+        GLib.idle_add(lambda: (self._save_art(), False)[1])
 
     def last(self):
         if getattr(self, '_last', None) is None:

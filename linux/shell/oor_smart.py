@@ -519,8 +519,9 @@ class SpotifyKeeper:
     """Starts Spotify hidden at login and brings it back (hidden) if it quits, so the widget and the
     notch always have it. Spotify keeps you signed in by itself: you log in once, the first time."""
 
-    def __init__(self, shell):
+    def __init__(self, shell, keep=True):
         self.shell = shell
+        self.keep = keep          # False: never start Spotify by itself, but Play/Next on the widget still start it
         self.info = self._find()
         self.hide_until = 0
         self.restarts = []
@@ -543,7 +544,7 @@ class SpotifyKeeper:
         return bool(run(['pgrep', '-x', 'spotify']).strip()) or any('spotify' in n.lower() for n in self.shell.media.players())
 
     def _ensure(self):
-        if not self.info:
+        if not self.info or not self.keep:
             return False
         if not self.running():
             self.start(hidden=True)
@@ -552,11 +553,11 @@ class SpotifyKeeper:
     def _watch(self):
         if not self.info:
             self.info = self._find()            # picks Spotify up as soon as it is installed
-            if self.info:
+            if self.info and self.keep:
                 self.start(hidden=False)        # first start visible so you can sign in
             return True
         self._note_signed_in()
-        if not self.running():
+        if self.keep and not self.running():
             now = time.time()
             self.restarts = [t for t in self.restarts if now - t < 600]
             if len(self.restarts) < 3:          # don't fight you if you really want it closed
