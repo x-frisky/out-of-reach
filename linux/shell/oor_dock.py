@@ -12,7 +12,10 @@ from gi.repository import Wnck, GdkX11
 TRASH_DIR = os.path.join(HOME, '.local', 'share', 'Trash', 'files')
 
 
-def _keys_for_app(info):
+def _keys_for_app(info, weak=False):
+    """Names a window class may match. Strong keys: desktop id and StartupWMClass. Weak keys: the
+    program name, only for apps without their own window class (so a Chrome web-app shortcut,
+    which runs google-chrome, never takes over Chrome's own windows)."""
     keys = set()
     did = (info.get_id() or '').lower()
     if did.endswith('.desktop'):
@@ -23,8 +26,11 @@ def _keys_for_app(info):
     wm = info.get_string('StartupWMClass') if hasattr(info, 'get_string') else None
     if wm:
         keys.add(wm.lower())
+    if not weak:
+        return keys
+    keys = set()
     ex = info.get_executable() or ''
-    if ex:
+    if ex and not wm and '--app-id' not in (info.get_commandline() or ''):
         keys.add(os.path.basename(ex).lower())
         keys.add(os.path.basename(ex).lower().replace('-stable', ''))
     return keys
@@ -141,10 +147,12 @@ class Dock(Gtk.Window):
     # ------------------------------------------------------------ apps
     def _index_apps(self):
         self.app_index = {}
-        for info in Gio.AppInfo.get_all():
-            if not isinstance(info, Gio.DesktopAppInfo):
-                continue
+        apps = [i for i in Gio.AppInfo.get_all() if isinstance(i, Gio.DesktopAppInfo)]
+        for info in apps:
             for k in _keys_for_app(info):
+                self.app_index.setdefault(k, info)
+        for info in apps:
+            for k in _keys_for_app(info, weak=True):
                 self.app_index.setdefault(k, info)
 
     def _app_for_window(self, w):
