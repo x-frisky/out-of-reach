@@ -157,6 +157,20 @@ class Dock(Gtk.Window):
         return None
 
     def rebuild(self):
+        # many window events arrive at once (switching, opening, closing): rebuild once, shortly after
+        if getattr(self, '_rebuild_src', None):
+            return
+        self._rebuild_src = GLib.timeout_add(60, self._rebuild_now)
+
+    def _rebuild_now(self):
+        self._rebuild_src = None
+        try:
+            self._do_rebuild()
+        except Exception:
+            pass
+        return False
+
+    def _do_rebuild(self):
         items = []
         pins = self.conf.get('pinned', [])
         by_id = {}
@@ -188,7 +202,7 @@ class Dock(Gtk.Window):
                     it = Item('app', key, w.get_class_group_name() or w.get_name(), w.get_icon())
                 by_id[key] = it
                 running.append(it)
-            it.windows.append(w)
+            it.windows.append(WinRef(w))
         # remember apps that were open, show the last 3 (not pinned, not running) like macOS
         recent = self.conf.setdefault('recent', [])
         old_running = {i.key for i in getattr(self, 'items', []) if i.windows and not i.pinned and i.info}
@@ -218,10 +232,12 @@ class Dock(Gtk.Window):
         items.append(Item('sep', 'sep2', '', None))
         self.trash = Item('trash', 'trash', 'Trash', self._trash_icon())
         items.append(self.trash)
-        # keep bounce state across rebuilds
+        # keep bounce state and the already-loaded icons across rebuilds
         old = {i.key: i for i in getattr(self, 'items', [])}
         for it in items:
             if it.key in old:
+                if not isinstance(it.icon, GdkPixbuf.Pixbuf) and old[it.key]._pb:
+                    it._pb = old[it.key]._pb
                 it.bounce_until = old[it.key].bounce_until
                 if it.windows:
                     it.bounce_until = 0
@@ -717,14 +733,18 @@ class DockPreview(Gtk.Window):
             GLib.timeout_add(220, self._maybe_close)
 
     def _capture(self, w):
+        disp = Gdk.Display.get_default()
+        disp.error_trap_push()                 # the window may close while we grab it: never crash on that
         try:
-            fw = GdkX11.X11Window.foreign_new_for_display(Gdk.Display.get_default(), w.get_xid())
-            pb = Gdk.pixbuf_get_from_window(fw, 0, 0, fw.get_width(), fw.get_height())
+            fw = GdkX11.X11Window.foreign_new_for_display(disp, w.get_xid())
+            pb = Gdk.pixbuf_get_from_window(fw, 0, 0, fw.get_width(), fw.get_height()) if fw else None
             if pb:
                 sc = min(self.TW / pb.get_width(), (self.TH - 22) / pb.get_height())
                 return pb.scale_simple(max(1, int(pb.get_width() * sc)), max(1, int(pb.get_height() * sc)), GdkPixbuf.InterpType.BILINEAR)
         except Exception:
             pass
+        finally:
+            disp.error_trap_pop_ignored()
         return None
 
     def _open(self, it):
@@ -732,7 +752,9 @@ class DockPreview(Gtk.Window):
         if self.dock.hovered is not it:
             return False
         self.item = it
-        self.thumbs = [(w, None if w.is_minimized() else self._capture(w)) for w in it.windows[:4]]
+        self.thumbs = [(w, None if w.is_minimized() else self._capture(w)) for w in it.windows[:4] if w.live() is not None]
+        if not self.thumbs:
+            return False
         n = len(self.thumbs)
         W = n * (self.TW + 12) + 12
         H = self.TH + 24

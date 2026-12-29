@@ -1298,14 +1298,10 @@ class Island(Gtk.Window):
 
     def _bt_modes(self, mac):
         """[(profile, label, active)] from PipeWire/PulseAudio for this headset, cached for 3 s."""
-        now = time.monotonic()
-        cache = getattr(self, '_mode_cache', {})
-        if mac in cache and now - cache[mac][0] < 3:
-            return cache[mac][1]
         out = []
         try:
             card = 'bluez_card.' + mac.replace(':', '_')
-            for c in json.loads(run(['pactl', '--format=json', 'list', 'cards']) or '[]'):
+            for c in json.loads(run_cached(['pactl', '--format=json', 'list', 'cards'], done=self.queue_draw) or '[]'):
                 if c.get('name') == card:
                     act = c.get('active_profile')
                     seen = set()
@@ -1321,18 +1317,17 @@ class Island(Gtk.Window):
             pass
         order = ['Music', 'Music HQ', 'Music AAC', 'aptX', 'aptX HD', 'LDAC', 'Calls', 'Calls basic']
         out.sort(key=lambda m: order.index(m[1]) if m[1] in order else 99)
-        cache[mac] = (now, out)
-        self._mode_cache = cache
         return out
 
     def _set_bt_mode(self, mac, prof):
         spawn(['pactl', 'set-card-profile', 'bluez_card.' + mac.replace(':', '_'), prof])
-        self._mode_cache = {}
-        GLib.timeout_add(600, lambda: (self.queue_draw(), False)[1])
+        GLib.timeout_add(500, lambda: (run_cached_reset(['pactl', '--format=json', 'list', 'cards']),
+                                       run_cached_reset(['pactl', 'get-default-sink']), self.queue_draw(), False)[3])
 
     def _batt_age(self, mac):
         try:
-            out = run(['upower', '-i', '/org/freedesktop/UPower/devices/headset_dev_' + mac.replace(':', '_')])
+            out = run_cached(['upower', '-i', '/org/freedesktop/UPower/devices/headset_dev_' + mac.replace(':', '_')],
+                             ttl=20, done=self.queue_draw)
             m = re.search(r'\((\d+) seconds? ago\)', out)
             if m:
                 sec = int(m.group(1))
@@ -1393,9 +1388,7 @@ class Island(Gtk.Window):
             mx += pw + 6
         # row 3: actions ---------------------------------------------------------
         by = y + 82
-        default_sink = getattr(self, '_sink_cache', (0, ''))
-        if time.monotonic() - default_sink[0] > 3:
-            self._sink_cache = default_sink = (time.monotonic(), run(['pactl', 'get-default-sink']).strip())
+        default_sink = (0, run_cached(['pactl', 'get-default-sink'], done=self.queue_draw).strip())
         sink_id = 'bluez_output.' + mac.replace(':', '_')
         is_out = sink_id in default_sink[1]
         bx = L + 52
@@ -1410,7 +1403,7 @@ class Island(Gtk.Window):
                 p_ = line.split('\t')
                 if len(p_) > 1 and p_[1].startswith(sid):
                     spawn(['pactl', 'set-default-sink', p_[1]])
-            self._sink_cache = (0, '')
+            GLib.timeout_add(400, lambda: (run_cached_reset(['pactl', 'get-default-sink']), self.queue_draw(), False)[2])
         self.hot.append((bx, by, bw, 26, use))
         bx2 = bx + bw + 8
         tw2, _ = text_size(cr, 'Disconnect', 8.5, 'Bold')

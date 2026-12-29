@@ -7,6 +7,7 @@ BACKUP="$CONF/backup"
 have() { command -v "$1" >/dev/null 2>&1; }
 echo "Restoring your previous desktop…"
 
+pkill -f "oor-session[.]sh" 2>/dev/null
 pkill -f "oor[.]py" 2>/dev/null
 pkill -f "outofreach_[w]idgets[.]py" 2>/dev/null
 rm -f "$HOME/.config/autostart/outofreach-shell.desktop" "$HOME/.config/autostart/outofreach-widgets.desktop"

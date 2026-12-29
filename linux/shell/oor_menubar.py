@@ -184,7 +184,7 @@ class MenuBar(Gtk.Window):
             fm = app_info('thunar.desktop') or app_info('nemo.desktop') or app_info('org.gnome.Nautilus.desktop')
             self.app_info = fm
         else:
-            self.target_win = w
+            self.target_win = WinRef(w)
             info = None
             dock = getattr(self.shell, 'dock', None)
             if dock:
@@ -431,11 +431,8 @@ class MenuBar(Gtk.Window):
             cr.arc(cx + knob * r * 0.62, cy + dy * r, r * 0.22, 0, 2 * math.pi); cr.fill()
 
     def _dnd_on(self):
-        now = time.monotonic()
-        if now - getattr(self, '_dnd_t', 0) > 3:
-            self._dnd_t = now
-            self._dnd = run(['xfconf-query', '-c', 'xfce4-notifyd', '-p', '/do-not-disturb']).strip() == 'true'
-        return self._dnd
+        return run_cached(['xfconf-query', '-c', 'xfce4-notifyd', '-p', '/do-not-disturb'],
+                          done=self.queue_draw).strip() == 'true'
 
     def _bt_glyph(self, cr, cx, cy, r):
         cr.set_source_rgba(1, 1, 1, 1 if getattr(self, '_bt_on', True) else 0.45)
@@ -525,7 +522,7 @@ class MenuBar(Gtk.Window):
                 self.shell.cc.go('sound' if kind == 'sound' else 'bt')
         elif kind == 'focus':
             spawn(['xfconf-query', '-c', 'xfce4-notifyd', '-p', '/do-not-disturb', '-s', 'false'])
-            self._dnd_t = 0
+            GLib.timeout_add(300, lambda: (run_cached_reset(['xfconf-query', '-c', 'xfce4-notifyd', '-p', '/do-not-disturb']), False)[1])
         elif kind == 'battery':
             self._open_menu(it, ev, self.menu_battery())
         elif kind == 'tray':
@@ -584,7 +581,7 @@ class MenuBar(Gtk.Window):
         if w and w.get_pid() == os.getpid():
             return
         if w and w.get_window_type() != Wnck.WindowType.DESKTOP and not (w.get_name() or '').startswith('outofreach'):
-            self.target_win = w
+            self.target_win = WinRef(w)
 
     def _is_terminal(self):
         w = self.target_win
@@ -632,7 +629,7 @@ class MenuBar(Gtk.Window):
             return []
         app = w.get_application()
         cls = w.get_class_group_name()
-        return [x for x in self.screen.get_windows() or []
+        return [WinRef(x) for x in self.screen.get_windows() or []
                 if x.get_window_type() == Wnck.WindowType.NORMAL and x.get_class_group_name() == cls]
 
     # ---- logo menu
@@ -896,15 +893,17 @@ class MenuBar(Gtk.Window):
     def _place(self, w, how):
         _, wa = primary_geometry()
         x, y, W, H = wa.x, wa.y, wa.width, wa.height
+        if not hasattr(self, '_prev_geo'):
+            self._prev_geo = {}
         if how == 'restore':
-            prev = getattr(w, '_oor_prev', None)
+            prev = self._prev_geo.get(w.get_xid())
             if prev:
                 w.set_geometry(Wnck.WindowGravity.STATIC, Wnck.WindowMoveResizeMask.X | Wnck.WindowMoveResizeMask.Y |
                                Wnck.WindowMoveResizeMask.WIDTH | Wnck.WindowMoveResizeMask.HEIGHT, *prev)
             return
         if w.is_maximized():
             w.unmaximize()
-        w._oor_prev = w.get_geometry()
+        self._prev_geo[w.get_xid()] = w.get_geometry()
         gx, gy, gw, gh = w.get_geometry()
         table = {
             'left': (x, y, W // 2, H), 'right': (x + W // 2, y, W - W // 2, H),

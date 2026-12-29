@@ -69,7 +69,7 @@ cp -r "$HERE/linux/themes/$NAME" "$HOME/.themes/$NAME"
 rm -rf "$SHARE/shell" "$SHARE/icons"
 cp -r "$HERE/linux/shell" "$SHARE/shell"
 cp -r "$HERE/linux/icons" "$SHARE/icons"
-chmod +x "$SHARE/shell/oor.py"
+chmod +x "$SHARE/shell/oor.py" "$SHARE/shell/oor-session.sh"
 cp -f "$HERE/restore-linux.sh" "$HERE/README.md" "$HERE/outofreach-setup.py" "$SHARE/"
 mkdir -p "$SHARE/wallpaper"; cp -f "$HERE/wallpaper/out-of-reach-4k.jpg" "$SHARE/wallpaper/"
 # old v1 widget runner
@@ -368,13 +368,13 @@ if python3 -c "import gi; gi.require_version('Gtk','3.0'); gi.require_version('W
 Type=Application
 Name=Out of Reach shell
 Comment=Dynamic Island, dock, Spotlight, Launchpad, Control Center and widgets
-Exec=sh -c "sleep 3; $OOR"
+Exec=sh -c "sleep 1; exec '$SHARE/shell/oor-session.sh'"
 Icon=$SHARE/icons/oor-logo.png
 X-GNOME-Autostart-enabled=true
 Hidden=false
 EOF
-  pkill -f "oor[.]py" 2>/dev/null; sleep 0.8
-  setsid -f sh -c "sleep 1.5; exec python3 '$SHARE/shell/oor.py'" >/dev/null 2>&1 < /dev/null
+  pkill -f "oor-session[.]sh" 2>/dev/null; pkill -f "oor[.]py" 2>/dev/null; sleep 0.8
+  setsid -f "$SHARE/shell/oor-session.sh" >/dev/null 2>&1 < /dev/null
 else
   say "The shell needs python3-gi and gir1.2-wnck-3.0 (sudo apt install python3-gi gir1.2-wnck-3.0) — skipped"
 fi

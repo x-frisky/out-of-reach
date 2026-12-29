@@ -308,8 +308,9 @@ class MissionControl(Overlay):
         return False
 
     def _capture(self, w):
+        disp = Gdk.Display.get_default()
+        disp.error_trap_push()                 # never crash if the window closes mid-capture
         try:
-            disp = Gdk.Display.get_default()
             fw = GdkX11.X11Window.foreign_new_for_display(disp, w.get_xid())
             if not fw:
                 return None
@@ -317,6 +318,8 @@ class MissionControl(Overlay):
             return Gdk.pixbuf_get_from_window(fw, 0, 0, ww, wh)
         except Exception:
             return None
+        finally:
+            disp.error_trap_pop_ignored()
 
     def _layout(self, wins):
         G = self.geo
@@ -353,7 +356,7 @@ class MissionControl(Overlay):
         self.tiles = []
         for w, rect in zip(wins, rects):
             x, y, ww, wh = w.get_client_window_geometry()
-            self.tiles.append((w, self._capture(w), rect, (x - self.geo.x, y - self.geo.y, ww, wh)))
+            self.tiles.append((WinRef(w), self._capture(w), rect, (x - self.geo.x, y - self.geo.y, ww, wh)))
         self.hover = None
         self.t.snap(0)
         self.t.set(1)
@@ -523,7 +526,7 @@ class SpotifyKeeper:
         self.restarts = []
         self.screen = Wnck.Screen.get_default()
         self.screen.connect('window-opened', self._opened)
-        GLib.timeout_add_seconds(6, self._ensure)
+        GLib.timeout_add_seconds(30, self._ensure)        # after login has settled
         GLib.timeout_add_seconds(5, self._watch)
         shell.media.keeper = self
 
@@ -634,5 +637,6 @@ class SpotifyKeeper:
         if time.time() < self.hide_until and 'spotify' in ((w.get_class_group_name() or '') + (w.get_name() or '')).lower():
             # first window of a background start: tuck it away (the first-ever start stays visible so you can sign in)
             if os.path.exists(os.path.join(CONF_DIR, 'spotify-signed-in')):
-                GLib.timeout_add(1200, lambda: (w.minimize(), False)[1])
+                ref = WinRef(w)
+                GLib.timeout_add(1200, lambda: (ref.minimize(), False)[1])
             self.hide_until = 0

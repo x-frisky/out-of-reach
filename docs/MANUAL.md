@@ -186,6 +186,10 @@ Everything sizes itself from your main screen (`"scale": "auto"`): 1366×768 is 
 
 ## 6. Troubleshooting
 
+- **The notch, dock or menu bar vanished** — this should no longer stay that way: the shell runs under a
+  small watchdog (`oor-session.sh`) that restarts it within about a second if it ever crashes. If it crashes
+  four times in two minutes, the normal Xfce panel comes back so you are never left with an empty screen.
+  Details are in `~/.cache/outofreach/shell.log`.
 - **Something looks stuck** — right-click a widget → *Reload shell*, or run
   `python3 ~/.local/share/outofreach/shell/oor.py reload`.
 - **The login screen is wrong** — press `Ctrl+Alt+F2`, log in, run

@@ -88,6 +88,51 @@ def hm(dt, conf=None, ampm=True):
     return f'{t} {dt.strftime("%p")}' if ampm else t
 
 
+class WinRef:
+    """A safe handle to a window: stores only its X id and looks the live Wnck window up on every use.
+    Keeping real Wnck.Window objects after the window closes makes libwnck crash (seen as SIGSEGV in
+    g_object_unref), which took the whole shell down. A closed window simply does nothing here."""
+    __slots__ = ('xid',)
+    _DEFAULTS = {'is_minimized': False, 'needs_attention': False, 'is_maximized': False, 'get_name': '',
+                 'get_class_group_name': '', 'get_pid': 0, 'get_geometry': (0, 0, 0, 0),
+                 'get_client_window_geometry': (0, 0, 0, 0)}
+
+    def __init__(self, w):
+        self.xid = w.get_xid() if hasattr(w, 'get_xid') else int(w)
+
+    def live(self):
+        try:
+            gi.require_version('Wnck', '3.0')
+            from gi.repository import Wnck
+            for w in Wnck.Screen.get_default().get_windows() or []:
+                if w.get_xid() == self.xid:
+                    return w
+        except Exception:
+            pass
+        return None
+
+    def get_xid(self):
+        return self.xid
+
+    def __getattr__(self, name):
+        w = self.live()
+        if w is None:
+            default = WinRef._DEFAULTS.get(name)
+            return lambda *a, **k: default
+        return getattr(w, name)
+
+    def __eq__(self, other):
+        if other is None:
+            return False
+        try:
+            return self.xid == other.get_xid()
+        except Exception:
+            return False
+
+    def __hash__(self):
+        return hash(self.xid)
+
+
 def app_info(did):
     try:
         return Gio.DesktopAppInfo.new(did)
@@ -139,6 +184,34 @@ def run(cmd, timeout=3):
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
     except Exception:
         return ''
+
+
+_ASYNC = {}
+
+
+def run_cached(cmd, ttl=3, timeout=3, done=None):
+    """Like run(), but never blocks the UI: returns the last known output at once and refreshes it in a
+    thread when older than ttl seconds; done() is called on the main loop when the output changed."""
+    key = tuple(cmd)
+    now = time.monotonic()
+    ent = _ASYNC.get(key)
+    if ent is None or (now - ent[0] > ttl and not ent[2]):
+        old = ent[1] if ent else ''
+        _ASYNC[key] = [now, old, True]
+
+        def work():
+            out = run(cmd, timeout)
+            _ASYNC[key] = [time.monotonic(), out, False]
+            if done and out != old:
+                GLib.idle_add(lambda: (done(), False)[1])
+        threading.Thread(target=work, daemon=True).start()
+    return _ASYNC[key][1]
+
+
+def run_cached_reset(cmd):
+    ent = _ASYNC.get(tuple(cmd))
+    if ent and not ent[2]:
+        ent[0] = 0
 
 
 def spawn(cmd):
@@ -697,6 +770,22 @@ class Media:
             return []
 
     def poll(self):
+        """Runs in a worker thread: a slow or frozen player can never freeze the desktop."""
+        if getattr(self, '_polling', False):
+            return True
+        self._polling = True
+
+        def work():
+            try:
+                self._poll_body()
+            except Exception:
+                pass
+            finally:
+                self._polling = False
+        threading.Thread(target=work, daemon=True).start()
+        return True
+
+    def _poll_body(self):
         names = self.players()
         chosen, status = None, 'Stopped'
         for n in names:
@@ -739,7 +828,7 @@ class Media:
             self._remember()
         if old != new:
             kind = 'track' if new[0] and (old[0], old[1]) != (new[0], new[1]) else 'media'
-            self.on_change(kind)
+            GLib.idle_add(lambda k=kind: (self.on_change(k), False)[1])
         return True
 
     def live_position(self):
@@ -973,7 +1062,7 @@ class Weather:
         self.city, self.on_change = city, on_change
         self.temp = self.desc = None
         self.icon = ''
-        GLib.timeout_add_seconds(3, self._kick)
+        GLib.timeout_add_seconds(20, self._kick)
         GLib.timeout_add_seconds(1800, self._kick)
 
     def _kick(self):

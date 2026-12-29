@@ -196,7 +196,7 @@ class FileIndex:
     def __init__(self):
         self.files = []
         self._building = False
-        self.refresh()
+        GLib.timeout_add_seconds(25, lambda: (self.refresh(), False)[1])   # index files once login has settled
         GLib.timeout_add_seconds(600, self.refresh)
 
     def refresh(self):
@@ -464,9 +464,15 @@ class Launchpad(Overlay):
         ev.add(root)
         ev.connect('button-press-event', self._bg_click)
         self.add(ev)
-        self._populate()
-        Gio.AppInfoMonitor.get().connect('changed', lambda *_: self._populate())
+        self._built = False
+        GLib.timeout_add_seconds(12, lambda: (self._ensure_built(), False)[1])     # off the login critical path
+        Gio.AppInfoMonitor.get().connect('changed', lambda *_: self._built and self._populate())
         self.connect('key-press-event', self._typed)
+
+    def _ensure_built(self):
+        if not self._built:
+            self._built = True
+            self._populate()
 
     def _populate(self):
         for c in self.flow.get_children():
@@ -539,6 +545,7 @@ class Launchpad(Overlay):
         return False
 
     def show_overlay(self):
+        self._ensure_built()
         self.search.set_text('')
         self.set_opacity(0)
         self.fade.snap(0)

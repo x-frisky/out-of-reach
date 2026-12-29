@@ -91,6 +91,10 @@ class Shell(Gtk.Application):
             installed = os.path.exists(os.path.expanduser('~/.config/autostart/outofreach-shell.desktop'))
             if cmd not in ('start', 'reload') and not installed:
                 return 0          # uninstalled/restored: a stray shortcut must not bring the shell back
+            sess = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'oor-session.sh')
+            if not os.environ.get('OOR_SUPERVISED') and installed and os.path.exists(sess):
+                spawn(['setsid', '-f', sess])   # always run under the watchdog
+                return 0
             self.startup_shell()
         if cmd == 'spotlight' and len(args) > 1:
             self.toggle(cmd, ' '.join(args[1:]))
@@ -154,8 +158,7 @@ class Shell(Gtk.Application):
         mb = self.conf.get('menubar', {})
         if mb.get('enabled', True) and mb.get('hide_linux_panel', True) and shutil.which('xfce4-panel'):
             if run(['pgrep', '-x', 'xfce4-panel']).strip():
-                subprocess.call(['xfce4-panel', '--quit'], stderr=subprocess.DEVNULL)
-                time.sleep(0.8)
+                spawn(['timeout', '5', 'xfce4-panel', '--quit'])     # don't wait for it
         if self.conf['notch'].get('enabled', True):
             from oor_notch import Island
             self.island = Island(self)
@@ -349,7 +352,12 @@ class Shell(Gtk.Application):
         GLib.timeout_add(int(secs * 1000), report)
 
     def reload(self):
-        spawn(['sh', '-c', 'sleep 1.2; exec "$0" "$1"', sys.executable, os.path.abspath(__file__)])
+        if os.environ.get('OOR_SUPERVISED'):
+            self.exit_code = 75          # the watchdog restarts us straight away
+        else:
+            sess = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'oor-session.sh')
+            spawn(['sh', '-c', 'sleep 1.2; exec setsid -f "$0"', sess] if os.path.exists(sess) else
+                  ['sh', '-c', 'sleep 1.2; exec "$0" "$1"', sys.executable, os.path.abspath(__file__)])
         self.quit()
 
 
@@ -357,7 +365,9 @@ def main():
     # quit/reload with no running instance should be no-ops
     app = Shell()
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, app.quit)
+    app.exit_code = 0
     app.run(sys.argv)
+    sys.exit(getattr(app, 'exit_code', 0))
 
 
 if __name__ == '__main__':

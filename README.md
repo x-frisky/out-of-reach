@@ -99,6 +99,10 @@ traffic-light window buttons, red dark GTK/window theme, red-folder Papirus icon
 `Super+Q` close · `Super+L` lock · `Super+←/→` tile · `Ctrl+Alt+Esc` Force Quit ·
 `Shift+Super+3/4` screenshots
 
+**Stable** — the shell runs under a watchdog that restarts it within a second if it ever crashes
+(log: `~/.cache/outofreach/shell.log`), and slow work (Spotify, Launchpad, file index, weather) is
+started after login so the desktop appears straight away.
+
 Settings: `~/.config/outofreach/shell.json` — see the [manual](docs/MANUAL.md#5-settings-configoutofreachshelljson).
 
 ## Requirements
